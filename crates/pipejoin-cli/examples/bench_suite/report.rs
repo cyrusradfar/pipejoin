@@ -697,7 +697,7 @@ fn sorted_result_dirs(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-fn default_inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn default_result_dirs(root: &Path) -> Result<Vec<PathBuf>, String> {
     let committed = sorted_result_dirs(&root.join("benchmarks/results"));
     if !committed.is_empty() {
         return Ok(committed);
@@ -766,7 +766,7 @@ pub(crate) fn run_report(args: &[String]) -> Result<(), String> {
     let (root, inputs, out, check) = parse_arguments(args)?;
     let out_path = out.unwrap_or_else(|| root.join("docs/reports/benchmark-suite.md"));
     let input_dirs = if inputs.is_empty() {
-        default_inputs(&root)?
+        default_result_dirs(&root)?
     } else {
         inputs
     };

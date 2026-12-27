@@ -125,6 +125,8 @@ just bench-suite-fetch       # download and verify pinned corpus samples (networ
 just bench-suite             # full local lane (secondary host), raw results under target/
 just bench-suite-docker      # full Linux Docker lane (primary host), raw results copied to target/
 just bench-suite-docker --smoke
+just bench-suite-census       # static routing census from pinned NL2Bash + SWE trajectories
+just bench-suite-replay       # command-mix replay -> modeled per-task savings
 just bench-suite-report --inputs <result dirs...> --out docs/reports/benchmark-suite.md
 just bench-suite-report --check
 ```
@@ -209,6 +211,54 @@ zero-baseline ratios without the matching blank/flag, headline claims on
 fallback/self-test/emulated/noisy/dirty/modeled rows, and sample counts that
 do not match `n_runs`. All-inconclusive datasets are valid and render
 `no headline claim`.
+
+### Census and replay
+
+`just bench-suite-census` (or `./scripts/bench-suite.sh census [--out <dir>]`)
+extracts commands offline from the pinned NL2Bash corpus and the 20 pinned
+DeepSeek V4 Flash trajectories (via the pinned jq 1.7.1 filter under
+`TRAJECTORY_JQ_FILTER` in `census.rs`), verifies the pinned sample/file hashes,
+classifies commands in-process with `pipejoin_ops::build_pipeline` +
+`CommandRegistry` + `pipejoin_ir::RowStatus`, and writes aggregate TSVs to
+`benchmarks/results/census-<date>/`:
+
+- `census_funnel.tsv`: per-source funnel stages (all extracted commands,
+  single-pipeline shape with >= 2 stages, statically eligible) with
+  `measured` evidence. NL2Bash is descriptive with no CI; the trajectory
+  snapshot reports Wilson 95% binomial intervals over commands labeled as a
+  snapshot interval (n=20 trajectories, 1 model, 1 scaffold), never pooled
+  with NL2Bash. The `LC_ALL=C` locale envelope is recorded in notes, not as a
+  count stage. Stop-rule inputs (eligible share, median eligible commands per
+  task, stop/clear decision) are recorded in the snapshot notes.
+- `census_templates.tsv`: normalized templates (command sequence + flag shape,
+  arguments replaced by `<arg>`) with top eligible and ineligible counts.
+- `census_per_task.tsv`: per-trajectory command counts and classification
+  counts (instance id and mode retained).
+
+`benchmarks/replay_map.tsv` is pre-registered and maps every eligible census
+template (100% of eligible NL2Bash commands in the committed census) to a
+measured case and low/base/high slices (`xs`/`s`/`m`). `just bench-suite-replay`
+(or `./scripts/bench-suite.sh replay [--census DIR] [--inputs DIRS...]
+[--map PATH] [--out DIR]`) re-extracts the trajectory command mix offline,
+reconciles per-task counts against `census_per_task.tsv`, loads measured
+headline deltas (`shell - arm`) for `pj_serial` and `pj_j4` and the measured
+fallback overhead from fallback rows/samples (paired per-round
+`arm - shell` deltas, median + bootstrap 95% CI), then writes
+`benchmarks/results/replay-<date>/replay.tsv` and `replay_per_task.tsv`:
+
+- `eligible_wall_saved_ms = sum(measured delta for mapped eligible commands)`;
+  `fallback_wall_overhead_ms = median fallback overhead ms * ineligible command count`;
+  `modeled_net_wall_saved_ms = eligible_wall_saved_ms - fallback_wall_overhead_ms`
+  (same for CPU; seconds = ms / 1000). Unmapped eligible commands contribute 0
+  and are reported via `mapped_coverage`; zero eligible commands get coverage
+  1.0 vacuously.
+- `replay.tsv` aggregates mean/median per task and per 1,000 tasks for both
+  arms across low/base/high size scenarios, with traceability (`run_id`,
+  `host_id`, `source_id`), `formula_version=replay_v1`,
+  `evidence_class=modeled`, `outcome=not_applicable`, and the live A/B stop
+  rule (stop when static-eligible share < 2.0% or median eligible commands per
+  task is 0; exactly 2.0% clears when median > 0). No `observed` rows are
+  produced. The fallback overhead CI-includes-zero flag is recorded per row.
 
 ### Adding a case
 

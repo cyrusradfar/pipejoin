@@ -40,7 +40,7 @@ const WILSON_Z: f64 = 1.96;
 const TEMPLATE_TOP_N: usize = 20;
 const LIVE_AB_STOP_THRESHOLD: f64 = 0.02;
 const NL2BASH_SOURCE: &str = "nl2bash";
-const SNAPSHOT_SOURCE: &str = "swe-deepseek-v4-flash";
+pub(crate) const SNAPSHOT_SOURCE: &str = "swe-deepseek-v4-flash";
 const NL2BASH_REVISION: &str = "commit=10963c9f418e9726944ec0b67ab4bf2926c5180d";
 const SNAPSHOT_REVISION: &str = "commit=6c0056f70c0bc895c2b1b7ee4322942bc6e89fe0";
 
@@ -270,7 +270,7 @@ fn command_text(program: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn resolve_jq(path_env: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_jq(path_env: &str) -> Result<PathBuf, String> {
     let jq = resolve_tool("jq", path_env)
         .ok_or_else(|| format!("jq not found in pinned PATH {path_env:?}"))?;
     let version = command_text(&jq, &["--version"])?;
@@ -309,7 +309,7 @@ pub(crate) fn extract_trajectory_commands(
     parse_jq_output(&stdout)
 }
 
-fn verify_sample_file(
+pub(crate) fn verify_sample_file(
     path: &Path,
     expected_bytes: u64,
     expected_sha: &str,

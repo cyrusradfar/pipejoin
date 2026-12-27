@@ -68,6 +68,10 @@ bench-suite-census:
     cargo build --release --locked -p pipejoin-cli --example bench_suite
     ./scripts/bench-suite.sh census
 
+bench-suite-replay:
+    cargo build --release --locked -p pipejoin-cli --example bench_suite
+    ./scripts/bench-suite.sh replay
+
 demo:
     cargo build --release --locked
     ./scripts/demo.sh
