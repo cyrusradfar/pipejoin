@@ -1,7 +1,7 @@
 //! Cranelift lowering and content-addressed JIT artifact cache.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_loads() {}
-}
+mod error;
+mod sum;
+
+pub use error::JitError;
+pub use sum::SumKernel;

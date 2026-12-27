@@ -32,8 +32,8 @@
 | PJ-020 | `--explain` renderer | 2 | PJ-005, PJ-006 | ✅ Done | ✅ | ✅ | d6dd108 | — |
 | PJ-021 | Data-parallel fused chunk executor | 3 | PJ-003, PJ-007, PJ-008, PJ-010..PJ-012, PJ-017, PJ-019, PJ-020 | ✅ Done | ✅ | ✅ | f12c32f | — |
 | PJ-022 | Parallel sort merge | 3 | PJ-013, PJ-021 | ✅ Done | ✅ | ✅ | 6f774df | — |
-| PJ-023 | Hybrid OS-pipe orchestrator, locale gate, whole fallback | 3 | PJ-003, PJ-004, PJ-006, PJ-008, PJ-020 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-024 | Cranelift numeric kernel compiler | 3 | PJ-001 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-023 | Hybrid OS-pipe orchestrator, locale gate, whole fallback | 3 | PJ-003, PJ-004, PJ-006, PJ-008, PJ-020 | ✅ Done | ✅ | ✅ | a7a9671 | — |
+| PJ-024 | Cranelift numeric kernel compiler | 3 | PJ-001 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-025 | Content-addressed JIT artifact cache | 3 | PJ-024 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-026 | `awk` numeric sum via Tier 2 | 3 | PJ-006, PJ-008, PJ-024, PJ-025 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-027 | Shell eligibility probe and pj-aware wrappers | 3 | PJ-003, PJ-004, PJ-006, PJ-020, PJ-023 | ⏳ Pending | ❌ | ❌ | — | — |
