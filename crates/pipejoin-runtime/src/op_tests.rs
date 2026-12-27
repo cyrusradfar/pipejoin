@@ -22,11 +22,6 @@ fn temp_path(input: &[u8]) -> PathBuf {
     path
 }
 
-fn shell_quote(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy();
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
 /// Build candidate plan for a single pipeline over a regular temp file input.
 pub(crate) fn planned_pipeline(pipeline: &str, input: &[u8]) -> PipelineIr {
     let registry = CommandRegistry::new();
@@ -69,10 +64,11 @@ pub(crate) fn run_candidate(pipeline: &str, input: &[u8]) -> Option<(Vec<u8>, i3
 /// Run the live host oracle under `LC_ALL=C` with regular-file stdin.
 pub(crate) fn run_host(pipeline: &str, input: &[u8]) -> (Vec<u8>, i32) {
     let path = temp_path(input);
-    let script = format!("{pipeline} < {}", shell_quote(&path));
+    let file = std::fs::File::open(&path).expect("open oracle input");
     let output = Command::new("/bin/sh")
         .arg("-c")
-        .arg(&script)
+        .arg(pipeline)
+        .stdin(std::process::Stdio::from(file))
         .env("LC_ALL", "C")
         .output()
         .expect("host shell");
@@ -246,6 +242,70 @@ mod tests {
         assert_eq!(
             planned_pipeline("cut -d: -f2,1-3", b"a:b\n").rows[0].status,
             RowStatus::Supported
+        );
+    }
+    #[test]
+    fn awk_print_parity_basic() {
+        for (pipe, input) in [
+            ("awk '{print $1}'", b" a\tb  c \n".as_slice()),
+            ("awk '{print $1, $3}'", b"a b c\nx  y\tz\n"),
+            ("awk '{print $3}'", b"a b\n"),
+            ("awk '{print $3, $1}'", b"a b\n"),
+            ("awk '{print $1, $1}'", b"a b\n"),
+            ("awk '{print $2}'", b"a\tb\n"),
+            ("awk '{print $1}'", b"\n   \n\t\n"),
+            ("awk '{print $100}'", b"a\n"),
+            ("awk '{print $1}'", b"a b"),
+            ("awk '{print $2}'", b"a b\r\n"),
+            ("awk '{print $1}'", b""),
+            ("awk '{print $1}'", b"onlyonefield"),
+            ("awk '{print $1, $2}'", b" a  b \n"),
+        ] {
+            assert_parity(pipe, input);
+        }
+    }
+
+    #[test]
+    fn awk_print_with_prefix_pipeline_matches_host() {
+        assert_parity("grep a | awk '{print $2}'", b"a 1\nb 2\nax 3\n");
+        assert_parity("cut -d: -f2 | awk '{print $1}'", b"x:a b\n: c d\n");
+    }
+
+    #[test]
+    fn awk_print_fallbacks_and_profile_lowering() {
+        for pipe in [
+            "awk '{print $0}'",
+            "awk '{print}'",
+            "awk '{print $1,}'",
+            "awk '{print $ 1}'",
+            "awk '{print $1 + $2}'",
+            "awk '{print x}'",
+            "awk -F: '{print $1}'",
+            "awk '{print $1}' file",
+            "awk '{print $1; print $2}'",
+            "awk '{print $1, $2' ",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a b\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        assert_eq!(
+            planned_pipeline("awk '{print $2}'", b"a b\n").rows[0].status,
+            RowStatus::Supported
+        );
+        assert_eq!(
+            planned_pipeline("awk '{print $2}'", b"a\0b c\n").rows[0].status,
+            RowStatus::Opaque
+        );
+        let registry = CommandRegistry::new();
+        let ir = build_pipeline("awk '{print $2}'", &registry);
+        let streamed = pipejoin_ir::apply_input_profile(ir, &InputProfile::Streamed);
+        assert_eq!(streamed.rows[0].status, RowStatus::Opaque);
+        assert_eq!(
+            streamed.rows[0].fallback_note.as_deref(),
+            Some("profile fallback")
         );
     }
 }

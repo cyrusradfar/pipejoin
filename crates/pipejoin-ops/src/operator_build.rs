@@ -12,6 +12,9 @@ pub fn build_operator(op: &StageOp) -> Result<Box<dyn Operator>, OperatorError> 
         StageOp::Project(ProjectSpec::Cut { delimiter, fields }) => {
             Ok(Box::new(crate::cut::CutOp::new(*delimiter, fields.clone())))
         }
+        StageOp::Project(ProjectSpec::AwkPrint { fields }) => {
+            Ok(Box::new(crate::awk_print::AwkPrintOp::new(fields.clone())))
+        }
         _ => Err(OperatorError::Message(
             "operator not implemented yet".into(),
         )),

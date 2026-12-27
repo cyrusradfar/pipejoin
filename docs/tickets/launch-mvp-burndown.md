@@ -20,8 +20,8 @@
 | PJ-008 | Fused operator engine and exit semantics | 3 | PJ-005, PJ-007 | ✅ Done | ✅ | ✅ | 3b16ce3 | — |
 | PJ-009 | `cat` source and identity | 2 | PJ-006, PJ-007, PJ-008 | ✅ Done | ✅ | ✅ | 1f96a33 | — |
 | PJ-010 | `grep` literal filter | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 615279c | — |
-| PJ-011 | `cut` field projector | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-012 | `awk` field projection (Tier 1) | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-011 | `cut` field projector | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 9bb6654 | — |
+| PJ-012 | `awk` field projection (Tier 1) | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-013 | `sort` operator | 3 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-014 | `uniq` and `wc -l` aggregates | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-015 | `head` limit operator | 1 | PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |

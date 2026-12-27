@@ -1,6 +1,7 @@
 //! Command adapters and Tier 1 streaming operators.
 
 mod adapter;
+mod awk_print;
 mod build;
 mod cat;
 mod cut;

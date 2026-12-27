@@ -36,6 +36,7 @@ impl CommandRegistry {
         let mut registry = Self {
             adapters: BTreeMap::new(),
         };
+        registry.register(Box::new(crate::awk_print::AwkAdapter));
         registry.register(Box::new(crate::cat::CatAdapter));
         registry.register(Box::new(crate::cut::CutAdapter));
         registry.register(Box::new(crate::grep::GrepAdapter));
