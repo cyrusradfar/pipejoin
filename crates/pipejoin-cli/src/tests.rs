@@ -109,6 +109,62 @@ fn default_jobs_policy_capped() {
 }
 
 #[test]
+fn shell_eligible_parse_forms() {
+    assert_eq!(
+        parse_args(&args(&["shell-eligible", "--", "cat a | wc -l"])),
+        Ok(crate::CliOptions {
+            jobs: None,
+            action: CliAction::ShellEligible {
+                pipeline: "cat a | wc -l".into()
+            }
+        })
+    );
+    assert_eq!(
+        parse_args(&args(&["shell-eligible", "grep a | wc -l"])),
+        Ok(crate::CliOptions {
+            jobs: None,
+            action: CliAction::ShellEligible {
+                pipeline: "grep a | wc -l".into()
+            }
+        })
+    );
+}
+
+#[test]
+fn shell_eligible_parse_errors() {
+    assert_eq!(
+        parse_args(&args(&["shell-eligible"])),
+        Err(CliError::MissingPipeline)
+    );
+    assert_eq!(
+        parse_args(&args(&["shell-eligible", "--"])),
+        Err(CliError::MissingPipeline)
+    );
+    assert_eq!(
+        parse_args(&args(&["shell-eligible", "cat a", "extra"])),
+        Err(CliError::ExtraArg)
+    );
+    assert_eq!(
+        parse_args(&args(&["shell-eligible", "   "])),
+        Err(CliError::EmptyPipeline)
+    );
+    assert_eq!(
+        parse_args(&args(&["shell-eligible", "--wat"])).map(|o| o.action),
+        Err(CliError::UnknownOption("--wat".into()))
+    );
+}
+
+#[test]
+fn shell_eligible_run_exit_codes() {
+    assert_eq!(
+        crate::run(&args(&["shell-eligible", "--", "cat a | wc -l"])),
+        0
+    );
+    assert_eq!(crate::run(&args(&["shell-eligible", "cat a"])), 1);
+    assert_eq!(crate::run(&args(&["shell-eligible"])), 2);
+}
+
+#[test]
 fn help_and_version_exit_zero() {
     assert_eq!(crate::run(&args(&["--help"])), 0);
     assert_eq!(crate::run(&args(&["--version"])), 0);

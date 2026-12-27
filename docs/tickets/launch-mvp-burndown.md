@@ -35,8 +35,8 @@
 | PJ-023 | Hybrid OS-pipe orchestrator, locale gate, whole fallback | 3 | PJ-003, PJ-004, PJ-006, PJ-008, PJ-020 | ✅ Done | ✅ | ✅ | a7a9671 | — |
 | PJ-024 | Cranelift numeric kernel compiler | 3 | PJ-001 | ✅ Done | ✅ | ✅ | d00f196 | — |
 | PJ-025 | Content-addressed JIT artifact cache | 3 | PJ-024 | ✅ Done | ✅ | ✅ | 74c425d | — |
-| PJ-026 | `awk` numeric sum via Tier 2 | 3 | PJ-006, PJ-008, PJ-024, PJ-025 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-027 | Shell eligibility probe and pj-aware wrappers | 3 | PJ-003, PJ-004, PJ-006, PJ-020, PJ-023 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-026 | `awk` numeric sum via Tier 2 | 3 | PJ-006, PJ-008, PJ-024, PJ-025 | ✅ Done | ✅ | ✅ | aced337 | — |
+| PJ-027 | Shell eligibility probe and pj-aware wrappers | 3 | PJ-003, PJ-004, PJ-006, PJ-020, PJ-023 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-028 | `pj init` interactive hooks (zsh, bash >= 4, fish) | 3 | PJ-027 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-029 | Shell activation safety matrix, parity, CI shells | 2 | PJ-027, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-030 | Differential parity harness and jobs matrix | 3 | PJ-009..PJ-023, PJ-026, PJ-027..PJ-029 | ⏳ Pending | ❌ | ❌ | — | — |

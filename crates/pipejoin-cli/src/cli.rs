@@ -24,6 +24,11 @@ pub enum CliAction {
         /// Explain only.
         explain: bool,
     },
+    /// Report static shell eligibility for a pipeline.
+    ShellEligible {
+        /// Pipeline source string.
+        pipeline: String,
+    },
     /// Print help.
     Help,
     /// Print version.
@@ -74,8 +79,13 @@ impl std::fmt::Display for CliError {
 
 impl std::error::Error for CliError {}
 
-const HELP: &str = "Usage: pj [--jobs N] [--explain] [--] '<pipeline>'\n\
-Try 'pj --help'.\n";
+const HELP: &str = concat!(
+    "Usage: pj [--jobs N] [--explain] [--] '<pipeline>'\n",
+    "       pj shell-eligible [--] '<pipeline>'\n",
+    "       pj-sh -c '<pipeline>'\n",
+    "       pj-bash -c '<pipeline>'\n",
+    "Try 'pj --help'.\n",
+);
 
 fn invalid_jobs_text(value: &str) -> String {
     if value.is_empty() {
@@ -100,8 +110,43 @@ fn parse_jobs(value: &OsStr) -> Result<u16, CliError> {
     u16::try_from(parsed).map_err(|_| CliError::JobsOutOfRange)
 }
 
+fn parse_shell_eligible(args: &[OsString]) -> Result<CliOptions, CliError> {
+    let mut index = 0;
+    if args.first().is_some_and(|arg| arg == "--") {
+        index = 1;
+    }
+    let Some(raw) = args.get(index) else {
+        return Err(CliError::MissingPipeline);
+    };
+    if index == 0
+        && raw
+            .to_str()
+            .is_some_and(|text| text.starts_with('-') && text != "-")
+    {
+        return Err(CliError::UnknownOption(invalid_jobs_text(
+            raw.to_str().unwrap_or_default(),
+        )));
+    }
+    if args.len() > index + 1 {
+        return Err(CliError::ExtraArg);
+    }
+    let Some(pipeline) = raw.to_str().map(str::to_owned) else {
+        return Err(CliError::NonUtf8Pipeline);
+    };
+    if pipeline.trim().is_empty() {
+        return Err(CliError::EmptyPipeline);
+    }
+    Ok(CliOptions {
+        jobs: None,
+        action: CliAction::ShellEligible { pipeline },
+    })
+}
+
 /// Parse an argument vector (excluding argv[0]).
 pub fn parse_args(args: &[OsString]) -> Result<CliOptions, CliError> {
+    if args.first().is_some_and(|arg| arg == "shell-eligible") {
+        return parse_shell_eligible(&args[1..]);
+    }
     let mut jobs = None;
     let mut explain = false;
     let mut pipeline: Option<OsString> = None;
@@ -242,6 +287,54 @@ fn execute_supported_plan(
     }
 }
 
+fn run_shell_eligible(pipeline: &str) -> i32 {
+    let Some(commands) = crate::shell::eligible_stage_commands(pipeline) else {
+        return 1;
+    };
+    for command in commands {
+        println!("{command}");
+    }
+    0
+}
+
+pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u16>) -> i32 {
+    let jobs = effective_jobs(jobs_option);
+    if !crate::locale::locale_gate(|key| std::env::var_os(key)) {
+        if explain {
+            let text = crate::explain::explain_whole_fallback(pipeline, Some("non-C locale"), jobs);
+            print!("{text}");
+            return 0;
+        }
+        return run_shell_pipeline(pipeline);
+    }
+    if explain {
+        let text = crate::explain::explain_pipeline(pipeline, jobs);
+        print!("{text}");
+        return 0;
+    }
+    let mut planned = crate::explain::plan_pipeline(pipeline, jobs);
+    if planned.ir.is_whole_fallback() {
+        return run_shell_pipeline(pipeline);
+    }
+    if crate::explain::has_awk_sum(&planned.ir) && !jit_sum_available() {
+        crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
+    }
+    if has_unsupported_items(&planned) {
+        return execute_fallback_plan(&planned.ir);
+    }
+    match execute_supported_plan(&planned, jobs) {
+        Ok(status) => status,
+        Err(RuntimeError::JitUnavailable(_)) => {
+            crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
+            execute_fallback_plan(&planned.ir)
+        }
+        Err(error) => {
+            eprintln!("pj: {error}");
+            1
+        }
+    }
+}
+
 fn run_action(options: &CliOptions) -> i32 {
     match &options.action {
         CliAction::Help => {
@@ -252,47 +345,8 @@ fn run_action(options: &CliOptions) -> i32 {
             println!("pj {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        CliAction::Run { pipeline, explain } => {
-            let jobs = effective_jobs(options.jobs);
-            if !crate::locale::locale_gate(|key| std::env::var_os(key)) {
-                if *explain {
-                    let text = crate::explain::explain_whole_fallback(
-                        pipeline,
-                        Some("non-C locale"),
-                        jobs,
-                    );
-                    print!("{text}");
-                    return 0;
-                }
-                return run_shell_pipeline(pipeline);
-            }
-            if *explain {
-                let text = crate::explain::explain_pipeline(pipeline, jobs);
-                print!("{text}");
-                return 0;
-            }
-            let mut planned = crate::explain::plan_pipeline(pipeline, jobs);
-            if planned.ir.is_whole_fallback() {
-                return run_shell_pipeline(pipeline);
-            }
-            if crate::explain::has_awk_sum(&planned.ir) && !jit_sum_available() {
-                crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
-            }
-            if has_unsupported_items(&planned) {
-                return execute_fallback_plan(&planned.ir);
-            }
-            match execute_supported_plan(&planned, jobs) {
-                Ok(status) => status,
-                Err(RuntimeError::JitUnavailable(_)) => {
-                    crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
-                    execute_fallback_plan(&planned.ir)
-                }
-                Err(error) => {
-                    eprintln!("pj: {error}");
-                    1
-                }
-            }
-        }
+        CliAction::Run { pipeline, explain } => run_pipeline(pipeline, *explain, options.jobs),
+        CliAction::ShellEligible { pipeline } => run_shell_eligible(pipeline),
     }
 }
 
