@@ -362,6 +362,163 @@ fn explain_drift_fails_plan_gate() {
     assert!(error.contains("tier1_stages"), "error: {error}");
 }
 
+const CACHE_PJ: &str = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "pj fake 0.0"
+  exit 0
+fi
+is_explain=0
+pipeline=""
+prev=""
+for arg in "$@"; do
+  if [ "$arg" = "--explain" ]; then is_explain=1; fi
+  pipeline=$arg
+done
+if [ "$is_explain" = "1" ]; then
+  reason="small input"
+  prev=""
+  for arg in "$@"; do
+    if [ "$prev" = "--jobs" ] && [ "$arg" = "1" ]; then reason="jobs=1"; fi
+    prev=$arg
+  done
+  printf 'Summary:\n  Tier 1 stages: 0\n  Tier 2 stages: 1\n  Opaque runs: 0\n  Fallback boundaries: 0\nParallel: serial (reason=%s)\n' "$reason"
+  exit 0
+fi
+if [ -f "$PIPEJOIN_CACHE_DIR/cache.marker" ]; then state="present"; else state="empty"; fi
+printf '%s\t%s\n' "$PIPEJOIN_CACHE_DIR" "$state" >> "$CACHE_LOG"
+: > "$PIPEJOIN_CACHE_DIR/cache.marker"
+exec /bin/sh -c "$pipeline"
+"#;
+
+fn write_cache_manifests(root: &Path, log_path: &Path) -> Result<PathBuf, String> {
+    let cases_header: Vec<String> = CASES_COLUMNS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    let env = format!("CACHE_LOG={}", log_path.display());
+    let case_row = vec![
+        "cache-case".to_owned(),
+        "analysis_aggregation".to_owned(),
+        "generated-log".to_owned(),
+        "fake jit cache fixture".to_owned(),
+        "cat {file} | awk '{s += $2} END {print s}'".to_owned(),
+        "self_test".to_owned(),
+        "xs".to_owned(),
+        "warm,cold".to_owned(),
+        env,
+        String::new(),
+    ];
+    let cases = render_table(&cases_header, &[case_row]);
+    fs::write(root.join("benchmarks/cases.tsv"), cases)
+        .map_err(|error| format!("write cases: {error}"))?;
+    let plans_header: Vec<String> = PLANS_COLUMNS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    let mut plan_rows = Vec::new();
+    for (arm, reason) in [
+        ("pj_serial", "jobs=1"),
+        ("pj_j4", "small input"),
+        ("pj_default", "small input"),
+    ] {
+        plan_rows.push(vec![
+            "cache-case".to_owned(),
+            "xs".to_owned(),
+            arm.to_owned(),
+            "Tier 2".to_owned(),
+            "0".to_owned(),
+            "1".to_owned(),
+            "0".to_owned(),
+            "0".to_owned(),
+            "serial".to_owned(),
+            reason.to_owned(),
+            "0".to_owned(),
+            String::new(),
+            "explain".to_owned(),
+            "2026-12-27".to_owned(),
+            String::new(),
+        ]);
+    }
+    let plans = render_table(&plans_header, &plan_rows);
+    fs::write(root.join("benchmarks/plans.tsv"), plans)
+        .map_err(|error| format!("write plans: {error}"))?;
+    let script = root.join("cache_pj");
+    fs::write(&script, CACHE_PJ).map_err(|error| format!("write cache pj: {error}"))?;
+    let mut permissions = fs::metadata(&script)
+        .map_err(|error| format!("stat cache pj: {error}"))?
+        .permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions)
+        .map_err(|error| format!("chmod cache pj: {error}"))?;
+    Ok(script)
+}
+
+#[test]
+fn warm_and_cold_cache_modes_behave_separately() {
+    let temp = match TempRoot::new("cache-modes") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    let log_path = temp.path().join("cache.log");
+    let script = match write_cache_manifests(temp.path(), &log_path) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    let config = SuiteConfig {
+        root: temp.path().to_path_buf(),
+        pj: script,
+        out_dir: Some(temp.path().join("out")),
+        smoke: false,
+        segment: None,
+        case_filter: None,
+        runs: Some(2),
+        warmup: Some(1),
+    };
+    if let Err(error) = run_suite(&config) {
+        panic!("cache-mode run failed: {error}");
+    }
+    let log = match fs::read_to_string(&log_path) {
+        Ok(log) => log,
+        Err(error) => panic!("read cache log: {error}"),
+    };
+    let states: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.split('\t').nth(1))
+        .collect();
+    // Warm: prepopulate (empty), then 1 warmup round x 3 pj arms + 2 timed
+    // rounds x 3 pj arms, all with a populated cache.
+    // Cold: no prepopulate, no warmup, fresh empty cache for every timed run.
+    assert_eq!(states.len(), 16, "log: {log}");
+    assert_eq!(states[0], "empty", "warm prepopulate should start empty");
+    assert!(
+        states[1..10].iter().all(|state| *state == "present"),
+        "warm runs should see a populated cache: {states:?}"
+    );
+    assert!(
+        states[10..].iter().all(|state| *state == "empty"),
+        "cold runs should each start with an empty cache: {states:?}"
+    );
+    let text = match fs::read_to_string(temp.path().join("out/results.tsv")) {
+        Ok(text) => text,
+        Err(error) => panic!("read results: {error}"),
+    };
+    let rows = match parse_results(&text) {
+        Ok(rows) => rows,
+        Err(error) => panic!("parse results: {error}"),
+    };
+    let modes: std::collections::BTreeSet<&str> =
+        rows.iter().map(|row| row.jit_cache_mode.as_str()).collect();
+    assert_eq!(modes.into_iter().collect::<Vec<_>>(), vec!["cold", "warm"]);
+    let serial_rows: Vec<_> = rows.iter().filter(|row| row.arm == "pj_serial").collect();
+    assert_eq!(serial_rows.len(), 2);
+    assert!(serial_rows.iter().all(|row| row.status == "ok"));
+    assert!(serial_rows.iter().all(|row| row.parity_ok == 1));
+    assert!(serial_rows.iter().all(|row| row.plan_tier == "Tier 2"));
+    let warm_row = serial_rows.iter().find(|row| row.jit_cache_mode == "warm");
+    let cold_row = serial_rows.iter().find(|row| row.jit_cache_mode == "cold");
+    assert!(warm_row.is_some() && cold_row.is_some());
+}
+
 #[test]
 fn deliberate_plan_edit_fails_gate() {
     let temp = match TempRoot::new("plan-edit") {
