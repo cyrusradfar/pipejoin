@@ -1,0 +1,14 @@
+source_id	template_id	template_label	case_id	low_slice	base_slice	high_slice	notes	census_eligible_count
+nl2bash	tpl_87eb4eaa94cf	cat <arg> | wc -l	analysis-line-count	xs	s	m	mapped to new clean fused headline case added before savings	6
+nl2bash	tpl_849552de12ca	sort | uniq -c	analysis-wordcount	xs	s	m	proxy: closest measured sort|uniq -c pipeline (wordcount has extra awk/sort/head stages)	2
+nl2bash	tpl_6ff4934604c9	tr -s <arg> | cut -d <arg> -f <arg>	analysis-distinct	xs	s	m	proxy: closest measured cut projection pipeline; no exact tr|cut fused case	2
+nl2bash	tpl_203e4bb4b62a	cat <arg> <arg> | sort -u	analysis-distinct	xs	s	m	proxy: closest measured sort -u pipeline (grep|cut prefix, wc suffix)	1
+nl2bash	tpl_c9a7360bcb59	cat <arg> | cut -d <arg> -f <arg>	search-log-topk	xs	s	m	proxy: closest measured cut projection pipeline (grep prefix, sort|uniq|head suffix)	1
+nl2bash	tpl_59fea835b605	cat <arg> | grep <arg>	search-log-count	xs	s	m	proxy: closest measured cat|grep pipeline (wc suffix)	1
+nl2bash	tpl_f8d133950a03	cat <arg> | head -n <arg>	search-log-topk	xs	s	m	proxy: closest measured limit pipeline (head -n suffix)	1
+nl2bash	tpl_fa874ab36099	cat <arg> | head -n <arg> | tail -n <arg>	search-log-topk	xs	s	m	proxy: closest measured limit pipeline (head -n suffix)	1
+nl2bash	tpl_877563ebe384	cat <arg> | sort | uniq	analysis-wordcount	xs	s	m	proxy: closest measured sort|uniq pipeline (wordcount has extra awk/sort/head stages)	1
+nl2bash	tpl_0c02220a3702	cat <arg> | tr -s <arg> | cut -d <arg> -f <arg>	analysis-distinct	xs	s	m	proxy: closest measured cut projection pipeline; no exact tr|cut fused case	1
+nl2bash	tpl_29a50bf861c4	cat <arg> | tr -s <arg> | cut -d <arg> -f4	analysis-distinct	xs	s	m	proxy: closest measured cut projection pipeline; no exact tr|cut fused case	1
+nl2bash	tpl_dffcdc421576	sort | uniq -c | sort -n	analysis-wordcount	xs	s	m	proxy: closest measured sort|uniq -c|sort pipeline	1
+nl2bash	tpl_c3dd7a2b4747	uniq -c | sort -n | tail -n1	analysis-wordcount	xs	s	m	proxy: closest measured uniq -c|sort pipeline (tail limit)	1
