@@ -74,7 +74,7 @@ brew install cyrusradfar/pipejoin/pipejoin
 
 Homebrew 7 requires trusting a non-official tap formula before installing it.
 
-The formula downloads the published macOS arm64 or x86_64 release tarball, verifies SHA-256, installs `pj`, and creates `pj-sh` / `pj-bash` symlinks. It is verified with `brew audit --strict` and a local install smoke test after release publication.
+The formula downloads the published macOS arm64/x86_64 or Linux arm64/x86_64 release tarball, verifies SHA-256, installs `pj`, and creates `pj-sh` / `pj-bash` symlinks. It is verified with `brew audit --strict` and an install smoke test.
 
 ### Cargo install
 
@@ -298,7 +298,7 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 - `jq -r` streams stay serial. `sort` is in-memory for v0.1; external sort is a roadmap item.
 - Tier 2 v0.1 has one `awk` numeric-sum form with a running `f64` accumulator; more Tier 2 expressions are roadmap items.
 - Interactive hooks support zsh 5.x, bash >= 4.0, and fish. MacOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`; absolute `/bin/sh` invocations and multi-command scripts are not intercepted. Hooks and installers never edit rc files.
-- Homebrew tap, cargo install from git, and release artifacts are verified at launch. crates.io publication is post-MVP.
+- The in-repo Homebrew formula, cargo install from git, and v0.1.0 release artifacts are verified at launch. crates.io publication is post-MVP.
 
 ## License
 
