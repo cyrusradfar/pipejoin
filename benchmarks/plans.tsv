@@ -1,4 +1,25 @@
 case_id	slice_id	arm	expected_tier	expected_tier1_stages	expected_tier2_stages	expected_opaque	expected_boundaries	expected_parallel	expected_serial_reason	expected_whole_fallback	expected_whole_detail	plan_assertion	reviewed_utc	notes
-smoke-log-count	xs	pj_serial	Tier 1	2	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
-smoke-log-count	xs	pj_j4	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
-smoke-log-count	xs	pj_default	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-empty	xs	pj_serial	Tier 1	2	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
+self-test-empty	xs	pj_j4	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-empty	xs	pj_default	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-no-newline	xs	pj_serial	Tier 1	2	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
+self-test-no-newline	xs	pj_j4	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-no-newline	xs	pj_default	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-binary-nul	xs	pj_serial	Tier 1	1	0	1	2	serial	fallback present	0		explain	2026-12-27	profile fallback expected
+self-test-binary-nul	xs	pj_j4	Tier 1	1	0	1	2	serial	fallback present	0		explain	2026-12-27	profile fallback expected
+self-test-binary-nul	xs	pj_default	Tier 1	1	0	1	2	serial	fallback present	0		explain	2026-12-27	profile fallback expected
+self-test-nonzero-exit	xs	pj_serial	Tier 1	1	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
+self-test-nonzero-exit	xs	pj_j4	Tier 1	1	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-nonzero-exit	xs	pj_default	Tier 1	1	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-stdin-pipe	xs	pj_serial	Tier 1	1	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
+self-test-stdin-pipe	xs	pj_j4	Tier 1	1	0	0	0	serial	streamed input	0		explain	2026-12-27	reviewed explain output
+self-test-stdin-pipe	xs	pj_default	Tier 1	1	0	0	0	serial	streamed input	0		explain	2026-12-27	reviewed explain output
+self-test-multiple-files	xs	pj_serial	Tier 1	1	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
+self-test-multiple-files	xs	pj_j4	Tier 1	1	0	0	0	serial	multiple files	0		explain	2026-12-27	reviewed explain output
+self-test-multiple-files	xs	pj_default	Tier 1	1	0	0	0	serial	multiple files	0		explain	2026-12-27	reviewed explain output
+self-test-symlink-input	xs	pj_serial	Tier 1	2	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
+self-test-symlink-input	xs	pj_j4	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-symlink-input	xs	pj_default	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
+self-test-non-c-locale	xs	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	whole-pipeline fallback has no Summary counters
+self-test-non-c-locale	xs	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	whole-pipeline fallback has no Summary counters
+self-test-non-c-locale	xs	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	whole-pipeline fallback has no Summary counters

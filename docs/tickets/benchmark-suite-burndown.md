@@ -4,15 +4,15 @@
 **Design:** `docs/design/benchmark-suite.md`
 **Tickets:** `docs/tickets/benchmark-suite.md`
 **Total Story Points:** 51
-**Status:** IN PROGRESS — 2/19 tickets, 5/51 SP
+**Status:** IN PROGRESS — 3/19 tickets, 8/51 SP
 
 ## Story Point Breakdown
 
 | Ticket | Description | Points | Deps | Status | Lint | Tests | Commit | Owner |
 | --- | --- | ---: | --- | --- | --- | --- | --- | --- |
 | PJ-101 | Shared benchmark helpers and linted gate (`benchmarks/common.rs`) | 2 | — | ✅ Done | ✅ | ✅ | 588a8d2 | — |
-| PJ-102 | Core suite runner, raw schemas, validation and claim rules | 3 | PJ-101 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-103 | Runner verification: edge self-tests and negative fixtures | 3 | PJ-102 | ⬜ Planned | — | — | — | — |
+| PJ-102 | Core suite runner, raw schemas, validation and claim rules | 3 | PJ-101 | ✅ Done | ✅ | ✅ | 2cbc451 | — |
+| PJ-103 | Runner verification: edge self-tests and negative fixtures | 3 | PJ-102 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-104 | Pinned corpus manifest and fetch/pin tooling | 3 | PJ-102 | ⬜ Planned | — | — | — | — |
 | PJ-105 | Slice materialization and corpus docs/licenses | 2 | PJ-102, PJ-104 | ⬜ Planned | — | — | — | — |
 | PJ-106 | Search & Extraction headline cases | 3 | PJ-102, PJ-105 | ⬜ Planned | — | — | — | — |

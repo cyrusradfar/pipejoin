@@ -1,2 +1,9 @@
 id	segment	corpus	provenance	pipeline	case_class	sizes	jit_cache_modes	env	notes
-smoke-log-count	search_extraction	generated-log	PJ-102 minimal happy-path smoke fixture	cat {file} | grep -F 'ERROR' | wc -l	headline	xs	none		minimal smoke happy path; replaced by full self-test suite in PJ-103
+self-test-empty	self_test	generated-empty	self-test fixture (PJ-103): empty input	cat {file} | grep -F 'x' | wc -l	self_test	xs	none		empty input parity + plan
+self-test-no-newline	self_test	generated-no-newline	self-test fixture (PJ-103): no trailing newline	cat {file} | grep -F 'beta' | wc -l	self_test	xs	none		missing trailing newline parity
+self-test-binary-nul	self_test	generated-binary-nul	self-test fixture (PJ-103): NUL bytes profile fallback	cat {file} | grep -F 'needle' | wc -l	self_test	xs	none		profile fallback parity
+self-test-nonzero-exit	self_test	generated-log	self-test fixture (PJ-103): non-zero exit pipeline	cat {file} | grep -F 'ABSENT_TOKEN_XYZ'	self_test	xs	none		equal non-zero exit parity
+self-test-stdin-pipe	self_test	generated-stdin	self-test fixture (PJ-103): streamed stdin pipe	cat | wc -l	self_test	xs	none		streamed stdin parity
+self-test-multiple-files	self_test	generated-multifile	self-test fixture (PJ-103): multiple file inputs	cat {file} {file2} | wc -l	self_test	xs	none		multiple file parity
+self-test-symlink-input	self_test	generated-symlink	self-test fixture (PJ-103): symlink input	cat {file} | grep -F 'ERROR' | wc -l	self_test	xs	none		symlink input parity
+self-test-non-c-locale	self_test	generated-log	self-test fixture (PJ-103): non-C locale whole fallback	cat {file} | grep -F 'ERROR' | wc -l	self_test	xs	none	LC_ALL=en_US.UTF-8	non-C locale fallback or explicit skipped row

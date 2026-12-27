@@ -37,6 +37,13 @@ bench:
     cargo build --release --locked
     ./scripts/bench.sh
 
+bench-suite-test:
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo build --release --locked -p pipejoin-cli --bin pj --example bench_suite
+    cargo test -p pipejoin-cli --example bench_suite
+    ./scripts/bench-suite.sh selftest
+
 bench-suite-smoke:
     cargo build --release --locked -p pipejoin-cli --bin pj --example bench_suite
     ./scripts/bench-suite.sh smoke

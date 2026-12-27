@@ -476,6 +476,38 @@ impl SinkPaths {
     }
 }
 
+fn run_child(
+    mut command: Command,
+    program: &Path,
+    stdin_source: Option<&Path>,
+) -> Result<std::process::ExitStatus, String> {
+    let Some(path) = stdin_source else {
+        command.stdin(Stdio::null());
+        return command
+            .status()
+            .map_err(|error| format!("spawn {}: {error}", program.display()));
+    };
+    let mut source = File::open(path)
+        .map_err(|error| format!("open stdin source {}: {error}", path.display()))?;
+    command.stdin(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("spawn {}: {error}", program.display()))?;
+    let writer = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut source, &mut stdin);
+        })
+    });
+    let status = child
+        .wait()
+        .map_err(|error| format!("wait {}: {error}", program.display()))?;
+    if let Some(handle) = writer {
+        let _ = handle.join();
+    }
+    Ok(status)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_timed(
     ctx: &RunContext,
     arm: Arm,
@@ -483,6 +515,7 @@ fn run_timed(
     cache_dir: &Path,
     cwd: &Path,
     env_overrides: &[(String, String)],
+    stdin_source: Option<&Path>,
     sinks: &SinkPaths,
 ) -> Result<TimingResult, String> {
     let (program, args) = arm_command(arm, pipeline, ctx);
@@ -495,14 +528,11 @@ fn run_timed(
     apply_run_env(&mut command, ctx, cache_dir, cwd, env_overrides);
     command
         .current_dir(cwd)
-        .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr));
     let cpu_before = children_cpu_ms()?;
     let start = Instant::now();
-    let status = command
-        .status()
-        .map_err(|error| format!("spawn {}: {error}", program.display()))?;
+    let status = run_child(command, &program, stdin_source)?;
     let wall_ms = duration_ms(start.elapsed());
     let cpu_after = children_cpu_ms()?;
     Ok(TimingResult {
@@ -555,22 +585,102 @@ fn generated_log_bytes() -> Vec<u8> {
 }
 
 fn materialize_input(case: &CaseDef, work_dir: &Path) -> Result<(u64, String), String> {
-    if case.corpus != "generated-log" {
-        return Err(format!(
-            "corpus {:?} for case {} requires fetched slices (not available in this lane)",
-            case.corpus, case.id
-        ));
+    let primary = work_dir.join("input");
+    match case.corpus.as_str() {
+        "generated-log" => {
+            fs::write(&primary, generated_log_bytes())
+                .map_err(|error| format!("write {}: {error}", primary.display()))?;
+        }
+        "generated-symlink" => {
+            let real = work_dir.join("real.input");
+            fs::write(&real, generated_log_bytes())
+                .map_err(|error| format!("write {}: {error}", real.display()))?;
+            symlink("real.input", &primary)
+                .map_err(|error| format!("symlink {}: {error}", primary.display()))?;
+        }
+        "generated-empty" => {
+            fs::write(&primary, b"")
+                .map_err(|error| format!("write {}: {error}", primary.display()))?;
+        }
+        "generated-no-newline" => {
+            fs::write(&primary, b"alpha beta")
+                .map_err(|error| format!("write {}: {error}", primary.display()))?;
+        }
+        "generated-binary-nul" => {
+            fs::write(&primary, b"alpha\0beta\nneedle\n")
+                .map_err(|error| format!("write {}: {error}", primary.display()))?;
+        }
+        "generated-multifile" => {
+            fs::write(&primary, b"alpha beta\ngamma delta\n")
+                .map_err(|error| format!("write {}: {error}", primary.display()))?;
+            let second = work_dir.join("input2");
+            fs::write(&second, b"alpha two\n")
+                .map_err(|error| format!("write {}: {error}", second.display()))?;
+        }
+        "generated-stdin" => {
+            let source = work_dir.join("stdin.source");
+            fs::write(&source, generated_log_bytes())
+                .map_err(|error| format!("write {}: {error}", source.display()))?;
+        }
+        other => {
+            return Err(format!(
+                "corpus {other:?} for case {} requires fetched slices (not available in this lane)",
+                case.id
+            ));
+        }
     }
-    let path = work_dir.join("input");
-    fs::write(&path, generated_log_bytes())
-        .map_err(|error| format!("write {}: {error}", path.display()))?;
-    let bytes = file_len(&path)?;
-    let sha = common::sha256_file_hex(&path)?;
+    let measured = if case.corpus == "generated-stdin" {
+        work_dir.join("stdin.source")
+    } else {
+        primary
+    };
+    let bytes = file_len(&measured)?;
+    let sha = common::sha256_file_hex(&measured)?;
     Ok((bytes, sha))
 }
 
 fn substitute_pipeline(pipeline: &str) -> String {
-    pipeline.replace("{file}", "input")
+    pipeline
+        .replace("{file2}", "input2")
+        .replace("{file}", "input")
+}
+
+fn stdin_source(case: &CaseDef, work_dir: &Path) -> Option<PathBuf> {
+    (case.corpus == "generated-stdin").then(|| work_dir.join("stdin.source"))
+}
+
+fn normalize_locale(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| !matches!(ch, '-' | '_' | '.'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn locale_available(requested: &str) -> bool {
+    let mut command = common::sanitized_command(Path::new("locale"));
+    command.arg("-a").stdin(Stdio::null());
+    let Ok(output) = command.output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let wanted = normalize_locale(requested);
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| normalize_locale(line.trim()) == wanted)
+}
+
+fn locale_skip_reason(env_overrides: &[(String, String)]) -> Option<String> {
+    let value = env_overrides
+        .iter()
+        .find(|(key, _)| key == "LC_ALL")
+        .map(|(_, value)| value.as_str())?;
+    if value == "C" || value == "POSIX" || locale_available(value) {
+        return None;
+    }
+    Some(format!("required locale unavailable: {value}"))
 }
 
 fn run_explain(
@@ -659,6 +769,7 @@ fn prepopulate_warm_cache(
     cache_dir: &Path,
     work_dir: &Path,
     env_overrides: &[(String, String)],
+    stdin_path: Option<&Path>,
 ) -> Result<(), String> {
     let sinks = SinkPaths::new_under(work_dir, "warm-prepopulate");
     run_timed(
@@ -668,6 +779,7 @@ fn prepopulate_warm_cache(
         cache_dir,
         work_dir,
         env_overrides,
+        stdin_path,
         &sinks,
     )
     .map(|_| ())
@@ -680,6 +792,7 @@ fn run_warmups(
     cache_dir: &Path,
     work_dir: &Path,
     env_overrides: &[(String, String)],
+    stdin_path: Option<&Path>,
 ) -> Result<(), String> {
     if ctx.warmup == 0 {
         return Ok(());
@@ -694,6 +807,7 @@ fn run_warmups(
                 cache_dir,
                 work_dir,
                 env_overrides,
+                stdin_path,
                 &sinks,
             )?;
         }
@@ -726,6 +840,7 @@ fn timed_rounds(
     work_dir: &Path,
     cache_base: &Path,
     env_overrides: &[(String, String)],
+    stdin_path: Option<&Path>,
 ) -> Result<(RoundMaps, Vec<SampleRow>), String> {
     let reference = work_dir.join("reference.stdout");
     let reference_stderr = work_dir.join("reference.stderr");
@@ -753,6 +868,7 @@ fn timed_rounds(
                 &run_cache,
                 work_dir,
                 env_overrides,
+                stdin_path,
                 &sinks,
             )?;
             let output_bytes = file_len(&sinks.stdout)?;
@@ -1114,6 +1230,109 @@ fn build_result_rows(
     rows
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_skipped_rows(
+    ctx: &RunContext,
+    case: &CaseDef,
+    arms: &[Arm],
+    plans: &BTreeMap<(String, String, String), PlanExpectation>,
+    reason: &str,
+    load_before: Option<f64>,
+    load_after: Option<f64>,
+) -> Result<Vec<ResultRow>, String> {
+    let mut rows = Vec::new();
+    for slice_id in &case.sizes {
+        for mode in &case.jit_cache_modes {
+            if !CACHE_MODES.contains(&mode.as_str()) {
+                return Err(format!(
+                    "unknown jit_cache_mode {mode:?} for case {}",
+                    case.id
+                ));
+            }
+            for arm in arms {
+                let key = (case.id.clone(), slice_id.clone(), arm.id().to_owned());
+                let (plan_tier, plan_parallel, plan_serial_reason, plan_opaque, plan_boundaries) =
+                    plans.get(&key).map_or_else(
+                        || {
+                            (
+                                "n/a".to_owned(),
+                                "n/a".to_owned(),
+                                String::new(),
+                                None,
+                                None,
+                            )
+                        },
+                        |expect| {
+                            (
+                                expect.expected_tier.clone(),
+                                expect.expected_parallel.clone(),
+                                expect.expected_serial_reason.clone(),
+                                (!expect.expected_whole_fallback).then_some(expect.expected_opaque),
+                                (!expect.expected_whole_fallback)
+                                    .then_some(expect.expected_boundaries),
+                            )
+                        },
+                    );
+                let mut row = ResultRow {
+                    schema_version: SCHEMA_VERSION,
+                    run_id: ctx.run_id.clone(),
+                    host_id: ctx.host_id.clone(),
+                    case_id: case.id.clone(),
+                    case_label: case.id.clone(),
+                    segment: case.segment.clone(),
+                    corpus_id: case.corpus.clone(),
+                    slice_id: slice_id.clone(),
+                    slice_bytes: 0,
+                    slice_sha256: String::new(),
+                    jit_cache_mode: mode.clone(),
+                    arm: arm.id().to_owned(),
+                    jobs: arm.jobs(ctx.effective_jobs),
+                    case_class: case.case_class.clone(),
+                    status: "skipped".to_owned(),
+                    skip_reason: reason.to_owned(),
+                    n_runs: 0,
+                    shell_wall_ms_median: None,
+                    wall_ms_median: None,
+                    wall_ms_mad: None,
+                    wall_ratio_median: None,
+                    wall_ratio_ci_low: None,
+                    wall_ratio_ci_high: None,
+                    shell_cpu_ms_median: None,
+                    cpu_ms_median: None,
+                    cpu_ms_mad: None,
+                    cpu_ratio_median: None,
+                    cpu_ratio_ci_low: None,
+                    cpu_ratio_ci_high: None,
+                    cpu_delta_ms_median: None,
+                    cpu_delta_ci_low: None,
+                    cpu_delta_ci_high: None,
+                    output_bytes: None,
+                    exit_code: None,
+                    parity_ok: 0,
+                    evidence_class: "measured".to_owned(),
+                    outcome: String::new(),
+                    headline_eligible: 0,
+                    exclusion_reason: String::new(),
+                    flags: String::new(),
+                    load_before,
+                    load_after,
+                    noisy: 0,
+                    plan_tier,
+                    plan_parallel,
+                    plan_serial_reason,
+                    plan_opaque,
+                    plan_boundaries,
+                    plan_raw: String::new(),
+                    notes: String::new(),
+                };
+                finalize_row_claim(&mut row, ctx.emulated, ctx.git_dirty, MIN_CLAIM_RUNS)?;
+                rows.push(row);
+            }
+        }
+    }
+    Ok(rows)
+}
+
 fn run_case_matrix(
     ctx: &RunContext,
     case: &CaseDef,
@@ -1123,6 +1342,13 @@ fn run_case_matrix(
 ) -> Result<(), String> {
     let env_overrides = parse_env_overrides(&case.env)?;
     let arms = arms_for_case(case);
+    if let Some(reason) = locale_skip_reason(&env_overrides) {
+        let load_before = load_average();
+        let load_after = load_average();
+        let rows = build_skipped_rows(ctx, case, &arms, plans, &reason, load_before, load_after)?;
+        results.extend(rows);
+        return Ok(());
+    }
     let load_before = load_average();
     let start_index = results.len();
     for slice_id in &case.sizes {
@@ -1142,6 +1368,7 @@ fn run_case_matrix(
             fresh_dir(&work_dir)?;
             let (slice_bytes, slice_sha) = materialize_input(case, &work_dir)?;
             let pipeline = substitute_pipeline(&case.pipeline);
+            let stdin_path = stdin_source(case, &work_dir);
             let cache_base = prepare_cache_dir(&work_dir, mode)?;
             let parsed_plans = plan_gate(
                 ctx,
@@ -1163,6 +1390,7 @@ fn run_case_matrix(
                     &cache_base,
                     &work_dir,
                     &env_overrides,
+                    stdin_path.as_deref(),
                 )?;
             }
             if mode != "cold" {
@@ -1173,6 +1401,7 @@ fn run_case_matrix(
                     &cache_base,
                     &work_dir,
                     &env_overrides,
+                    stdin_path.as_deref(),
                 )?;
             }
             let (rounds, round_samples) = timed_rounds(
@@ -1186,6 +1415,7 @@ fn run_case_matrix(
                 &work_dir,
                 &cache_base,
                 &env_overrides,
+                stdin_path.as_deref(),
             )?;
             samples.extend(round_samples);
             let rows = build_result_rows(
@@ -1448,10 +1678,11 @@ pub(crate) fn run_suite(cfg: &SuiteConfig) -> Result<(), String> {
     validate_dataset(&meta, &results, &samples)?;
     write_outputs(&ctx, &meta, &results, &samples)?;
     println!(
-        "bench_suite: wrote {} result rows and {} sample rows to {}",
+        "bench_suite: wrote {} result rows and {} sample rows to {} ({})",
         results.len(),
         samples.len(),
-        ctx.out_dir.display()
+        ctx.out_dir.display(),
+        crate::validate::headline_statement(&results)
     );
     Ok(())
 }
@@ -1521,6 +1752,53 @@ mod tests {
         assert_eq!(ratio_option(10.0, 5.0), Some(2.0));
         assert_eq!(ratio_option(10.0, 0.0), None);
         assert_eq!(ratio_option(0.0, 5.0), None);
+    }
+
+    #[test]
+    fn metric_stats_blanks_negative_baselines() {
+        let mut flags = Vec::new();
+        let rounds = vec![BTreeMap::from([
+            (
+                "shell",
+                RoundMeasurement {
+                    wall_ms: -1.0,
+                    cpu_ms: -2.0,
+                    exit_code: 0,
+                    output_bytes: 1,
+                },
+            ),
+            (
+                "pj_serial",
+                RoundMeasurement {
+                    wall_ms: 1.0,
+                    cpu_ms: 1.0,
+                    exit_code: 0,
+                    output_bytes: 1,
+                },
+            ),
+        ])];
+        let wall = metric_stats(
+            &rounds,
+            -1.0,
+            1.0,
+            "pj_serial",
+            false,
+            "zero_denominator",
+            &mut flags,
+        );
+        let cpu = metric_stats(
+            &rounds,
+            -2.0,
+            1.0,
+            "pj_serial",
+            true,
+            "zero_cpu_baseline",
+            &mut flags,
+        );
+        assert_eq!(wall.ratio, None);
+        assert_eq!(cpu.ratio, None);
+        assert!(flags.contains(&"zero_denominator".to_owned()));
+        assert!(flags.contains(&"zero_cpu_baseline".to_owned()));
     }
 
     #[test]

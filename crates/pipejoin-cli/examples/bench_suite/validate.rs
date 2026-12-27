@@ -621,6 +621,23 @@ fn check_sample_counts(results: &[ResultRow], samples: &[SampleRow]) -> Result<(
     Ok(())
 }
 
+/// One-line headline claim summary; all-inconclusive data yields `no headline claim`.
+pub(crate) fn headline_statement(rows: &[ResultRow]) -> String {
+    let faster = rows
+        .iter()
+        .filter(|row| row.headline_eligible == 1 && row.outcome == "faster")
+        .count();
+    let regressions = rows
+        .iter()
+        .filter(|row| row.headline_eligible == 1 && row.outcome == "regression")
+        .count();
+    if faster == 0 && regressions == 0 {
+        "no headline claim".to_owned()
+    } else {
+        format!("{faster} faster and {regressions} regression headline rows")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -861,6 +878,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_zero_runs_non_finite_and_renders_no_headline_claim() {
+        let ctx = default_ctx(7);
+        let mut zero_runs = sample_result();
+        zero_runs.n_runs = 0;
+        expect_invalid(&zero_runs, &ctx);
+
+        let mut nan = sample_result();
+        nan.wall_ms_median = Some(f64::NAN);
+        expect_invalid(&nan, &ctx);
+
+        let mut infinite = sample_result();
+        infinite.wall_ratio_ci_high = Some(f64::INFINITY);
+        expect_invalid(&infinite, &ctx);
+
+        let mut inconclusive = sample_result();
+        inconclusive.wall_ratio_ci_low = Some(0.9);
+        inconclusive.wall_ratio_ci_high = Some(1.1);
+        inconclusive.outcome = "inconclusive".to_owned();
+        assert_eq!(headline_statement(&[inconclusive]), "no headline claim");
+
+        let mut faster = sample_result();
+        faster.outcome = "faster".to_owned();
+        assert!(headline_statement(&[faster]).contains("1 faster"));
+    }
+
+    #[test]
     fn dataset_rejects_duplicates_and_mixed_schema_versions() {
         let mut meta = Meta::new();
         for key in crate::model::META_KEYS
@@ -907,6 +950,9 @@ mod tests {
         let mut mixed = samples.clone();
         mixed[0].schema_version = 2;
         assert!(validate_dataset(&meta, &[row.clone()], &mixed).is_err());
+        let mut mixed_results = row.clone();
+        mixed_results.schema_version = 2;
+        assert!(validate_dataset(&meta, &[mixed_results], &samples).is_err());
         let mut wrong_count = samples.clone();
         wrong_count.pop();
         assert!(validate_dataset(&meta, &[row], &wrong_count).is_err());

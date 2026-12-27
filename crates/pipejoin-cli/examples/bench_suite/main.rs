@@ -11,6 +11,8 @@ mod constants;
 mod model;
 mod plan;
 mod runner;
+#[cfg(test)]
+mod tests;
 mod timing;
 mod tsv;
 mod validate;
