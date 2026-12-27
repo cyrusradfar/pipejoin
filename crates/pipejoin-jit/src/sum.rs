@@ -1,15 +1,20 @@
 //! Cranelift-compiled running-sum kernel over an `f64` slice.
 
+use std::path::Path;
+
+use cranelift::codegen::Context;
+use cranelift::codegen::control::ControlPlane;
 use cranelift::codegen::ir::{BlockArg, UserFuncName};
 use cranelift::prelude::*;
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{FuncId, Linkage, Module, ModuleReloc, default_libcall_names};
 
+use crate::cache::{CacheOutcome, cache_dir_from_env, compile_cached_sum};
 use crate::error::JitError;
 
 const KERNEL_NAME: &str = "pipejoin_sum_f64";
 
-fn build_module() -> Result<JITModule, JitError> {
+pub(crate) fn build_module() -> Result<JITModule, JitError> {
     let mut flags = settings::builder();
     flags
         .set("use_colocated_libcalls", "false")
@@ -28,7 +33,7 @@ fn build_module() -> Result<JITModule, JitError> {
     )))
 }
 
-fn build_kernel(module: &mut JITModule, func_id: FuncId) -> Result<(), JitError> {
+fn build_kernel(module: &JITModule, func_id: FuncId) -> Context {
     let mut context = module.make_context();
     let mut builder_context = FunctionBuilderContext::new();
     let ptr_ty = module.target_config().pointer_type();
@@ -85,11 +90,63 @@ fn build_kernel(module: &mut JITModule, func_id: FuncId) -> Result<(), JitError>
         builder.seal_all_blocks();
         builder.finalize();
     }
+    context
+}
+
+pub(crate) fn declare_kernel(module: &mut JITModule) -> Result<FuncId, JitError> {
+    let ptr_ty = module.target_config().pointer_type();
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(types::F64));
+    signature.params.push(AbiParam::new(ptr_ty));
+    signature.params.push(AbiParam::new(ptr_ty));
+    signature.returns.push(AbiParam::new(types::F64));
     module
-        .define_function(func_id, &mut context)
+        .declare_function(KERNEL_NAME, Linkage::Local, &signature)
+        .map_err(|error| JitError::Compile(error.to_string()))
+}
+
+pub(crate) fn new_module_and_func() -> Result<(JITModule, FuncId), JitError> {
+    let mut module = build_module()?;
+    let func_id = declare_kernel(&mut module)?;
+    Ok((module, func_id))
+}
+
+pub(crate) fn compile_bytes(
+    module: &JITModule,
+    func_id: FuncId,
+) -> Result<(Vec<u8>, Vec<ModuleReloc>, u64), JitError> {
+    let mut context = build_kernel(module, func_id);
+    let mut control_plane = ControlPlane::default();
+    context
+        .compile(module.isa(), &mut control_plane)
+        .map_err(|error| JitError::Compile(error.inner.to_string()))?;
+    let compiled = context
+        .take_compiled_code()
+        .ok_or_else(|| JitError::Compile("compiler produced no code".to_owned()))?;
+    let bytes = compiled.code_buffer().to_vec();
+    let relocs = compiled
+        .buffer
+        .relocs()
+        .iter()
+        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &context.func, func_id))
+        .collect();
+    let alignment = u64::from(module.isa().function_alignment().minimum);
+    Ok((bytes, relocs, alignment))
+}
+
+pub(crate) fn load_compiled(
+    module: &mut JITModule,
+    func_id: FuncId,
+    alignment: u64,
+    bytes: &[u8],
+    relocs: &[ModuleReloc],
+) -> Result<(), JitError> {
+    module
+        .define_function_bytes(func_id, alignment, bytes, relocs)
         .map_err(|error| JitError::Compile(error.to_string()))?;
-    module.clear_context(&mut context);
-    Ok(())
+    module
+        .finalize_definitions()
+        .map_err(|error| JitError::Finalize(error.to_string()))
 }
 
 /// Compiled running-sum kernel `(acc, values, len) -> acc + sum(values)`.
@@ -99,23 +156,26 @@ pub struct SumKernel {
 }
 
 impl SumKernel {
-    /// Compile the running-sum kernel for the host target.
+    pub(crate) fn from_module(module: JITModule, func_id: FuncId) -> Self {
+        Self { module, func_id }
+    }
+
+    /// Compile the running-sum kernel in memory for the host target.
     pub fn compile() -> Result<Self, JitError> {
-        let mut module = build_module()?;
-        let ptr_ty = module.target_config().pointer_type();
-        let mut signature = module.make_signature();
-        signature.params.push(AbiParam::new(types::F64));
-        signature.params.push(AbiParam::new(ptr_ty));
-        signature.params.push(AbiParam::new(ptr_ty));
-        signature.returns.push(AbiParam::new(types::F64));
-        let func_id = module
-            .declare_function(KERNEL_NAME, Linkage::Local, &signature)
-            .map_err(|error| JitError::Compile(error.to_string()))?;
-        build_kernel(&mut module, func_id)?;
-        module
-            .finalize_definitions()
-            .map_err(|error| JitError::Finalize(error.to_string()))?;
+        let (mut module, func_id) = new_module_and_func()?;
+        let (bytes, relocs, alignment) = compile_bytes(&module, func_id)?;
+        load_compiled(&mut module, func_id, alignment, &bytes, &relocs)?;
         Ok(Self { module, func_id })
+    }
+
+    /// Compile or load the kernel using the default content-addressed cache.
+    pub fn compile_cached() -> Result<(Self, CacheOutcome), JitError> {
+        compile_cached_sum(cache_dir_from_env().as_deref())
+    }
+
+    /// Compile or load the kernel using an explicit cache directory.
+    pub fn compile_cached_in(cache_dir: &Path) -> Result<(Self, CacheOutcome), JitError> {
+        compile_cached_sum(Some(cache_dir))
     }
 
     fn kernel_pointer(&self) -> *const u8 {

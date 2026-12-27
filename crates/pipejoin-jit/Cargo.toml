@@ -9,6 +9,7 @@ description = "Cranelift lowering and JIT artifact cache for Pipejoin"
 
 [dependencies]
 pipejoin-ir = { path = "../pipejoin-ir" }
+blake3.workspace = true
 cranelift.workspace = true
 cranelift-jit.workspace = true
 cranelift-module.workspace = true
