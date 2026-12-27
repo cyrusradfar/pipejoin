@@ -8,11 +8,13 @@ mod cut;
 mod grep;
 mod operator;
 mod operator_build;
+mod sort;
 
 pub use adapter::{CommandAdapter, CommandParse, CommandRegistry};
 pub use build::build_pipeline;
 pub use operator::{Emit, Flow, Operator, OperatorError, Record};
 pub use operator_build::build_operator;
+pub use sort::{SortRecord, compare_numeric, compare_sort, compare_sort_primary, sort_records};
 
 #[cfg(test)]
 mod tests;

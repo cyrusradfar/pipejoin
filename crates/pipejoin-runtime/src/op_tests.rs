@@ -308,4 +308,222 @@ mod tests {
             Some("profile fallback")
         );
     }
+    fn assert_parity_cases(pipeline: &str, cases: &[&[u8]]) {
+        for input in cases {
+            assert_parity(pipeline, input);
+        }
+    }
+
+    #[test]
+    fn sort_lexical_and_newline_parity() {
+        assert_parity_cases(
+            "sort",
+            &[
+                b"b\na\nc\n",
+                b"",
+                b"abc",
+                b"abc\n",
+                b"b\na",
+                b"\n\n\na\n",
+                b"a\naa\nab\na-\n",
+                b"\xff\n\x01\n\x7f\n",
+                b"a\0b\nab\na\0a\n",
+                b"b\r\na\r\n",
+                b"a",
+            ],
+        );
+        assert_parity_cases("sort -r", &[b"b\na\nc\n", b"b\na", b"\xff\n\x01\n\x7f\n"]);
+        assert_parity_cases(
+            "sort -u",
+            &[
+                b"b\na\nb\na\nc\n",
+                b"b\nb\na\n",
+                b"b\na\nb",
+                b"a\na \na\n",
+                b"",
+            ],
+        );
+        assert_parity_cases("sort -ru", &[b"b\na\nb\n", b"b\nb\na\n", b"a\na \na\n"]);
+    }
+
+    #[test]
+    fn sort_numeric_parity_and_quirks() {
+        assert_parity_cases(
+            "sort -n",
+            &[
+                b"10\n2\n-1\n-10\n3.5\n0\n",
+                b"  2\n1\n\t3\n",
+                b"1.5\n1.50\n1.05\n.5\n0.5\n",
+                b"abc\n2\nxyz\n-1\n\n",
+                b"1e3\n2\n10\n",
+                b"+3\n2\n-4\n",
+                b"2abc\n2xyz\n10\n",
+                b"9007199254740993\n9007199254740992\n",
+                b"1.000000000000000000001\n1.000000000000000000000\n",
+                b"-1.000000000000000000001\n-1.000000000000000000000\n",
+                b"  2\n\t3\n\x0b4\n\x0c5\n\r6\n7\n",
+                b" -2\n-1\n",
+                b"- 2\n-1\n0\n",
+                b"001.50\n1.5\n01.500\n",
+                b"1.\n1\n1.0\n",
+                b".001\n.01\n.1\n-.01\n",
+                b"nan\ninf\n1\n",
+                b"2\0z\n2\n1\n",
+                b"0.5\n-0.5\n-.5\n+0.5\n0\n",
+                b"99999999999999999999\n1\n-99999999999999999999\n",
+                b".\n1\n-.5\n",
+                b"   \n1\n",
+                b"2 b\n2 a\n2 c\n",
+            ],
+        );
+        assert_parity_cases(
+            "sort -nr",
+            &[
+                b"10\n2\n-1\n",
+                b"+3\n2\n-4\n",
+                b"2 b\n2 a\n2 c\n",
+                b"3 b\n2 a\n2 c\n3 a\n",
+                b"2\0a\n2\0b\n",
+            ],
+        );
+        assert_parity_cases("sort -rn", &[b"10\n2\n-1\n"]);
+    }
+
+    #[test]
+    fn sort_unique_retention_matches_host() {
+        for pipeline in ["sort -nu", "sort -n -u", "sort -nru", "sort -nr -u"] {
+            assert_parity(pipeline, b"2 b\n2 a\n2 c\n");
+            assert_parity(pipeline, b"2 c\n2 a\n2 b\n");
+            assert_parity(pipeline, b"0\n-0\n+0\n0.0\n");
+            assert_parity(pipeline, b"0.0\n+0\n-0\n0\n");
+            assert_parity(pipeline, b"2\0z\n2\n");
+        }
+        assert_parity("sort -nu", b"2abc\n2xyz\n10\n");
+        assert_parity("sort -n", b"2 b\n2 a\n2 c\n");
+    }
+
+    struct Lcg {
+        state: u64,
+    }
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.state = self
+                .state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.state >> 16
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            usize::try_from(self.next() % (limit as u64)).unwrap_or(0)
+        }
+    }
+
+    fn random_sort_input(seed: u64, lines: usize) -> Vec<u8> {
+        const TOKENS: &[&str] = &[
+            "",
+            " ",
+            "\t",
+            "-",
+            "+",
+            ".",
+            "0",
+            "00",
+            "2",
+            "2x",
+            "10",
+            "-3",
+            "+4",
+            "1.5",
+            ".5",
+            "007",
+            "abc",
+            "xyz",
+            "nan",
+            "\0",
+            "9007199254740993",
+            "1e3",
+            " 2",
+            "- 2",
+        ];
+        let mut rng = Lcg { state: seed };
+        let mut data = Vec::new();
+        for line in 0..lines {
+            let parts = 1 + rng.below(3);
+            for _ in 0..parts {
+                data.extend_from_slice(TOKENS[rng.below(TOKENS.len())].as_bytes());
+            }
+            if line + 1 < lines || rng.below(3) != 0 {
+                data.push(b'\n');
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn sort_randomized_matches_host() {
+        let pipelines = [
+            "sort",
+            "sort -r",
+            "sort -u",
+            "sort -n",
+            "sort -nr",
+            "sort -nu",
+            "sort -nru",
+            "sort -ru",
+        ];
+        for seed in 1..=5_u64 {
+            let input = random_sort_input(seed * 97 + 13, 28);
+            for pipeline in pipelines {
+                assert_parity(pipeline, &input);
+            }
+        }
+    }
+
+    #[test]
+    fn sort_unsupported_flags_fall_back() {
+        for pipe in [
+            "sort -k1",
+            "sort -t:",
+            "sort -b",
+            "sort -f",
+            "sort -c",
+            "sort -o out",
+            "sort file",
+            "sort --",
+            "sort -",
+            "sort -n file",
+            "sort -n -k2",
+            "sort -s",
+            "sort -R",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"b\na\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        for pipe in [
+            "sort",
+            "sort -n",
+            "sort -r",
+            "sort -u",
+            "sort -nr",
+            "sort -ru",
+            "sort -nu",
+            "sort -nru",
+            "sort -u -r",
+            "sort -n -n",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"b\na\n").rows[0].status,
+                RowStatus::Supported,
+                "expected supported for {pipe}"
+            );
+        }
+        let (out, status) = run_candidate("sort", b"").expect("supported");
+        assert_eq!(out, b"");
+        assert_eq!(status, 0);
+    }
 }
