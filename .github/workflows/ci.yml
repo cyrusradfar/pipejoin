@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.1
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Install pinned jq
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo ./scripts/install-jq.sh /usr/local/bin/jq
+          else
+            ./scripts/install-jq.sh /usr/local/bin/jq
+          fi
+      - name: Host tool versions
+        run: |
+          rustc --version; cargo --version; just --version; jq --version; sh --version 2>&1 || true
+          uname -a
+      - run: just check
+      - run: cargo build --release --locked
+      - run: ./target/release/pj --version

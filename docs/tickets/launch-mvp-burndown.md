@@ -11,7 +11,7 @@
 | Ticket | Description | Points | Deps | Status | Lint | Tests | Commit | Owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | PJ-001 | Workspace scaffold, lint baseline, justfile | 2 | — | ✅ Done | ✅ | ✅ | 7fb9e51 | — |
-| PJ-002 | CI and release artifact workflow | 2 | PJ-001 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-002 | CI and release artifact workflow | 2 | PJ-001 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-003 | CLI contract skeleton (`--jobs`, `--explain`) | 1 | PJ-001 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-004 | Pipeline lexer and fallback detection | 3 | PJ-003 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-005 | Typed IR, input-profile lowering, pass framework | 3 | PJ-001 | ⏳ Pending | ❌ | ❌ | — | — |
