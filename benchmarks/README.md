@@ -116,6 +116,202 @@ before timing.
 
 ## Runbook
 
-The full runbook (smoke, local and Docker lanes, report, census, replay,
-calculator, presentation export, adding a case, and claim rules) is expanded
-as the benchmark-suite tickets land.
+### Quick start
+
+```sh
+just bench-suite-test        # fmt, clippy, example unit/negative tests, helper selftest, fetch-tooling tests
+just bench-suite-smoke       # offline smoke: 1 round, 0 warmups, synthetic fixtures only
+just bench-suite-fetch       # download and verify pinned corpus samples (network)
+just bench-suite             # full local lane (secondary host), raw results under target/
+just bench-suite-docker      # full Linux Docker lane (primary host), raw results copied to target/
+just bench-suite-docker --smoke
+just bench-suite-report --inputs <result dirs...> --out docs/reports/benchmark-suite.md
+just bench-suite-report --check
+```
+
+`just bench-suite` and `just bench-suite-docker` write schema-valid raw tables
+(`meta.tsv`, `results.tsv`, `samples.tsv`) under
+`target/bench-suite/results/<run-id>/`. Fetched corpora are required for the
+full lanes; run `just bench-suite-fetch` first (the Docker lane runs
+`fetch-bench-suite-corpora.sh --offline` before copying samples into the
+container).
+
+Environment overrides: `PJ_SUITE_PJ` (binary path; used by negative tests),
+`PJ_SUITE_PATH` (pinned tool `PATH`; overrides default
+`/usr/local/bin:/usr/bin:/bin`), `PJ_SUITE_RUNS` (default 7),
+`PJ_SUITE_WARMUP` (default 2), `PJ_SUITE_MAX_LOAD` (default 2 × logical CPUs),
+`PJ_SUITE_RUN_ID`, `PJ_SUITE_CORPORA_DIR`, `PJ_SUITE_DOCKER_CPUS` (default 4),
+`PJ_SUITE_DOCKER_MEMORY` (default 4g), `PJ_SUITE_PLATFORM` (Docker platform
+override; `--platform` also works). Resolved paths and versions are recorded in
+`meta.tsv`; Homebrew paths are not implicit, so install tools in the pinned
+`PATH` or set `PJ_SUITE_PATH`.
+
+### Local vs Docker lanes
+
+- **Linux Docker lane (primary):** `scripts/bench-suite-docker.sh` builds
+  `benchmarks/docker/Dockerfile`, then `docker create`s a container with
+  `--platform`, `--network none`, explicit `--cpus`/`--memory`, and no bind
+  mounts. Manifests and cached corpus samples are copied with `docker cp` into
+  container-local storage; `docker inspect` asserts the container has no
+  mounts before it starts. Corpus sample bytes/SHA-256 and slice bytes/SHA-256
+  are verified inside the container before timing (fail closed). Raw results
+  are copied back to `target/bench-suite/results/<run-id>/`. Native Linux
+  Docker records `is_primary_host=1`, `run_kind=docker`, cgroup v2 limits,
+  image digest, base digest, apt snapshot URL/date, pinned package versions,
+  package-lock SHA-256, uname/arch/platform, resolved tools, `pj` version and
+  SHA-256, generator SHA-256, git commit/dirty flag, and manifest SHA-256.
+- **Local lane (secondary):** `just bench-suite` runs the same runner on the
+  host (`is_primary_host=0`, `run_kind=local`). Local results are never pooled
+  with Docker results; the report requires at least one primary host.
+- **Emulated platforms:** when the Docker target platform arch differs from
+  the host arch (for example `PJ_SUITE_PLATFORM=linux/amd64` on an arm64
+  host), the container is marked `emulated=1`, `host_headline_eligible=0`,
+  `is_primary_host=0`, and all rows are excluded with
+  `exclusion_reason=emulated_platform`. `scripts/bench-suite-docker.sh
+  --print-platform` prints the computed platform/emulation flag.
+- The runtime image has no compiler (`gcc`, `clang`, `rustc`, `cargo`) and no
+  network tools (`curl`, `wget`); `gawk` is installed as `awk` (GNU awk),
+  `en_US.UTF-8` is generated, and `jq` 1.7.1 is installed by the
+  checksum-pinned `scripts/install-jq.sh` in the builder stage.
+- Negative Docker check: `scripts/bench-suite-docker.sh
+  --test-corrupt-sample` copies a corrupted sample into the container and
+  verifies the run fails closed with a sample byte/checksum mismatch before
+  timing.
+
+### Smoke
+
+`just bench-suite-smoke` is offline, uses synthetic `generated-*` fixtures
+only (edge self-tests plus whole-compound and NUL-profile fallback cases), runs
+1 round with 0 warmups, and writes to `target/bench-suite/results/smoke/`.
+It must pass on macOS and Linux CI and leave `git status` clean. Any parity,
+plan-gate, or schema validation failure exits non-zero.
+
+### Report and shared validated model
+
+`./scripts/bench-suite.sh report --inputs <result dirs...> --out <path>
+[--check]` (or `just bench-suite-report ...`) loads every `meta.tsv`,
+`results.tsv`, and `samples.tsv` through the shared validated model, validates
+each dataset, rejects duplicate `host_id`s and missing primary hosts, orders
+hosts primary-first, and renders deterministic Markdown (per-host segment
+tables, explicit fallback/skipped/self-test views, "where pj does not help",
+host metadata, method/limits, guardrails, and relative raw links). Output never
+pools hosts, slices, or cache modes and contains no dynamic timestamps. With
+no `--inputs`, it uses committed directories under `benchmarks/results/`, or
+else the latest `target/bench-suite/results/docker-2*` run. `--check`
+regenerates in memory and fails on any drift from the committed report.
+
+The shared validator rejects duplicate composite keys
+(`run_id, host_id, case_id, slice_id, jit_cache_mode, arm`), mixed or unknown
+schema versions, duplicate/unknown enums, non-finite numbers, missing metrics
+for `status=ok`, skipped/failed rows without a reason, reversed or missing CI
+for headline claims, `faster` with `ci_low <= 1.0` or `n < min_claim_runs`,
+zero-baseline ratios without the matching blank/flag, headline claims on
+fallback/self-test/emulated/noisy/dirty/modeled rows, and sample counts that
+do not match `n_runs`. All-inconclusive datasets are valid and render
+`no headline claim`.
+
+### Adding a case
+
+No runner or core-loop change is needed for manifest cases:
+
+1. Add a row to `benchmarks/cases.tsv` with columns `id`, `segment`
+   (`search_extraction`, `analysis_aggregation`, `coding_tasks`, `fallback`,
+   `self_test`), `corpus`, `provenance`, `pipeline` (use `{file}` for the
+   materialized slice; `{file2}` is available for the synthetic
+   `generated-multifile` fixture), `case_class`
+   (`headline`/`fallback`/`self_test`), `sizes` (`xs,s,m,l`), `jit_cache_modes`
+   (`none`, `warm`, `cold`), `env` (`KEY=VALUE;...`, e.g.
+   `LC_ALL=en_US.UTF-8` or `PIPEJOIN_JIT_FORCE_FAIL=1`), and `notes`.
+   Provenance must name the source artifact and adapted shape; choose literals
+   and fields against the real sample, require non-empty results, and record
+   hit counts/sample outputs in `notes` (zero-hit patterns are rejected).
+2. Add `benchmarks/plans.tsv` rows for every `(case_id, slice_id, arm)` in
+   `sizes` for the `pj` arms (`pj_serial`, `pj_j4`, `pj_default`, plus `pj_sh`
+   for `id` values starting with `wrapper`). Generate them from reviewed
+   `pj --explain --jobs N -- '<pipeline>'` output in a directory where the
+   actual slice is present as `input` (`--jobs 1` for `pj_serial`, `--jobs 4`
+   for `pj_j4`, no `--jobs` for `pj_default`/`pj_sh`). Columns:
+   `expected_tier` (`Tier 1`, `Tier 2`, `mixed`, or `none` for whole
+   fallback), `expected_tier1_stages`, `expected_tier2_stages`,
+   `expected_opaque`, `expected_boundaries`, `expected_parallel`
+   (`enabled`/`serial`), `expected_serial_reason` (for example `jobs=1`,
+   `small input`, `streamed input`, `multiple files`, `fallback present`,
+   `no chunk-safe leading stage or sort stage`), `expected_whole_fallback`
+   (`0`/`1`), `expected_whole_detail` (prefix such as `non-C locale`, empty
+   for plain compound fallback), `plan_assertion`
+   (`explain` or `static_explain_runtime_fallback` for forced JIT failure,
+   which asserts the static Tier 2 explain plan and skips the boundary
+   assertion), `reviewed_utc`, and `notes`. Whole-fallback output has no
+   `Summary:` counters and is parsed separately.
+3. If the case needs a new synthetic fixture, add a `generated-*` corpus
+   branch in `materialize_input` (and keep an edge self-test or fallback case
+   if it exercises runner behavior). Real corpora need a pinned row in
+   `benchmarks/corpora.tsv` and fetch-rule support.
+4. Verify with `./scripts/bench-suite.sh run --case <id>` (or `--segment`)
+   and `just bench-suite-test`; a deliberate plan edit must fail the plan
+   gate.
+
+### Claims and outcome rules
+
+- Every row carries separate `evidence_class` (`measured`/`modeled`/deferred
+  `observed`) and `outcome` (`faster`/`inconclusive`/`regression`/`baseline`/
+  `not_applicable`).
+- `headline_eligible = 1` only when `case_class = headline`, `status = ok`,
+  host is native (not emulated), not `noisy`, source `git_dirty = 0`, and
+  `evidence_class = measured`.
+- `outcome = faster` only when `headline_eligible = 1`, `n_runs >= 5`,
+  `ci_low > 1.0`, and `ci_low <= ci_high`; `regression` only when
+  `headline_eligible = 1` and `ci_high < 1.0`; CI spanning 1.0 or
+  `n < min_claim_runs` is `inconclusive`; the shell arm is `baseline`;
+  fallback, self-test, skipped, modeled, and zero-baseline rows are
+  `not_applicable`.
+- `exclusion_reason` is non-empty whenever `headline_eligible = 0`:
+  `fallback`, `self_test`, `skipped`, `failed`, `emulated_platform`,
+  `noisy_run`, `dirty_source`, `modeled`, or `zero_baseline`.
+- Zero/negative denominators: if the shell wall baseline is unusable, wall
+  ratios and CI are blank with flag `zero_denominator` and
+  `exclusion_reason = zero_baseline`; if the CPU baseline is unusable, CPU
+  ratio/delta/CI are blank with flag `zero_cpu_baseline` while the wall verdict
+  remains valid. Non-finite numbers never appear.
+- Cold and warm JIT cache modes stay separate (`jit_cache_mode`); the default
+  jobs arm is reported but never used for USD pricing (`pj_serial` and
+  `pj_j4` only); hosts, sources, cases, and slices are never pooled; all-
+  inconclusive datasets are valid and produce "no headline claim".
+- Default runs are n=7 (smoke n=1); every raw sample is written to
+  `samples.tsv`; no smoothing or significance stars; `pj` output is
+  byte-identical so no token-cost savings are claimed.
+
+### Troubleshooting
+
+- `sample missing`, `sample byte mismatch`, or `sample checksum mismatch`:
+  run `just bench-suite-fetch` (or `./scripts/fetch-bench-suite-corpora.sh
+  --offline` to verify only). Fetch and slice verification fail closed; a
+  corrupted cache must be removed (`target/bench-suite/corpora/<id>`) and
+  re-fetched, and upstream drift requires a reviewed manifest update.
+- `missing plan expectation`: add the `(case_id, slice_id, arm)` row to
+  `benchmarks/plans.tsv`.
+- `plan gate mismatch`: compare expected vs observed in the error message;
+  re-run the reviewed `pj --explain` with the arm's `--jobs` against the same
+  slice bytes and update `plans.tsv`. Never bypass the gate.
+- `parity mismatch`: P0 failure; stop, fix the root cause, and do not time or
+  publish the case. Diagnostics include stdout/stderr previews and exit codes.
+- Non-C locale smoke row is `skipped` with `skip_reason` when `en_US.UTF-8` is
+  absent; generate it (the Docker image does) to exercise the whole-fallback
+  path.
+- Any exit code/status failure in `bench_suite` exits non-zero with a clear
+  `bench_suite: ...` message. `--offline` never touches the network.
+- Docker: `--print-platform` shows the resolved platform/emulation flag;
+  `--platform linux/amd64` or `PJ_SUITE_PLATFORM` overrides it; CPU/memory
+  defaults are recorded in the printed image/container line and in meta.
+- `report drift detected`: regenerate the report with the same inputs and
+  commit it; check mode never writes files.
+
+### CI
+
+`.github/workflows/ci.yml` runs `just verify`, `scripts/bench.sh --smoke`,
+`just bench-suite-smoke` (and asserts `git status` stays clean) on
+`ubuntu-24.04` and `macos-15`, with pinned `jq` and `gawk` installed on Linux.
+A separate `docker-smoke` job on `ubuntu-24.04` runs
+`just bench-suite-docker --smoke` and asserts a clean tree. Full local and
+Docker lanes are not CI gates; the committed report and export get `--check`
+regeneration gates once the snapshot lands.

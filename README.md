@@ -235,6 +235,7 @@ Notes:
 - Parallel sort scaling on the 16 MiB `sort-unique-count` sample was below 1.0 due to sort/merge overhead; the table reports it honestly.
 - The 1 MiB cold-start check measures serial startup below the 8 MiB parallel threshold.
 - Full measurement record and methodology: [`docs/benchmarks.md`](docs/benchmarks.md).
+- Agent benchmark suite (pinned corpora, search/analysis/fallback cases, Linux Docker lane, report): see [`benchmarks/README.md`](benchmarks/README.md).
 
 Reproduce:
 

@@ -36,7 +36,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y zsh fish bash
+            sudo apt-get install -y zsh fish bash gawk
           else
             brew install bash fish
             for dir in /opt/homebrew/bin /usr/local/bin; do
@@ -54,7 +54,7 @@ jobs:
         run: |
           rustc --version; cargo --version; just --version; jq --version
           zsh --version; fish --version; /bin/bash --version | head -1; bash --version | head -1
-          awk --version 2>&1 | head -1 || true; sh --version 2>&1 || true
+          awk --version 2>&1 | head -1 || true; gawk --version 2>&1 | head -1 || true; sh --version 2>&1 || true
           uname -a
       - name: Verify
         env:
@@ -63,4 +63,24 @@ jobs:
         run: just verify
       - name: Bench smoke
         run: ./scripts/bench.sh --smoke
+      - name: Benchmark suite smoke
+        run: |
+          just bench-suite-smoke
+          test -z "$(git status --porcelain)"
       - run: ./target/release/pj --version
+
+  docker-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.1
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Docker smoke
+        run: |
+          just bench-suite-docker --smoke
+          test -z "$(git status --porcelain)"
