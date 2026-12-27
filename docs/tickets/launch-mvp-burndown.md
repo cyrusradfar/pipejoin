@@ -42,7 +42,7 @@
 | PJ-030 | Differential parity harness and jobs matrix | 3 | PJ-009..PJ-023, PJ-026, PJ-027..PJ-029 | ✅ Done | ✅ | ✅ | f8c16dd | — |
 | PJ-031 | Upstream parity corpus adaptation and `parity-full` lane | 3 | PJ-030 | ✅ Done | ✅ | ✅ | 150b0e5 | — |
 | PJ-032 | Benchmarks, fixture generator, demo command | 2 | PJ-010, PJ-012, PJ-013, PJ-014, PJ-015, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026, PJ-028 | ✅ Done | ✅ | ✅ | cccde21 | — |
-| PJ-033 | README, launch narrative, install script | 2 | PJ-003, PJ-027, PJ-028, PJ-029, PJ-030, PJ-031, PJ-032 | ✅ Done | ✅ | ✅ | pending | — |
+| PJ-033 | README, launch narrative, install script | 2 | PJ-003, PJ-027, PJ-028, PJ-029, PJ-030, PJ-031, PJ-032 | ✅ Done | ✅ | ✅ | 8035db9 | — |
 | PJ-034 | Homebrew tap and cargo install verification | 2 | PJ-002, PJ-033 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-035 | Release v0.1.0 checkpoint and launch package | 3 | PJ-001..PJ-034 | ⏳ Pending | ❌ | ❌ | — | — |
 | **TOTAL** | | **84 SP** | | | | | | |
