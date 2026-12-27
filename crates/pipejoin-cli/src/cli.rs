@@ -174,7 +174,7 @@ fn print_help() {
 }
 
 fn run_action(options: &CliOptions) -> i32 {
-    match options.action {
+    match &options.action {
         CliAction::Help => {
             print!("{HELP}");
             0
@@ -183,11 +183,13 @@ fn run_action(options: &CliOptions) -> i32 {
             println!("pj {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        CliAction::Run {
-            pipeline: _,
-            explain: _,
-        } => {
-            // Pipeline planning and execution are wired by later tickets.
+        CliAction::Run { pipeline, explain } => {
+            if *explain {
+                let text = crate::explain::explain_pipeline(pipeline);
+                print!("{text}");
+                return 0;
+            }
+            // Pipeline execution is wired by PJ-023.
             let _ = effective_jobs(options.jobs);
             0
         }

@@ -28,8 +28,8 @@
 | PJ-016 | `tail` window operator | 1 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 750b2e2 | — |
 | PJ-017 | `tr` byte translator | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 41401a9 | — |
 | PJ-018 | `sed -n` line-range selector | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | d99b2cc | — |
-| PJ-019 | `jq -r` simple path projection | 3 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-020 | `--explain` renderer | 2 | PJ-005, PJ-006 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-019 | `jq -r` simple path projection | 3 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | b46d58c | — |
+| PJ-020 | `--explain` renderer | 2 | PJ-005, PJ-006 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-021 | Data-parallel fused chunk executor | 3 | PJ-003, PJ-007, PJ-008, PJ-010..PJ-012, PJ-017, PJ-019, PJ-020 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-022 | Parallel sort merge | 3 | PJ-013, PJ-021 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-023 | Hybrid OS-pipe orchestrator, locale gate, whole fallback | 3 | PJ-003, PJ-004, PJ-006, PJ-008, PJ-020 | ⏳ Pending | ❌ | ❌ | — | — |
