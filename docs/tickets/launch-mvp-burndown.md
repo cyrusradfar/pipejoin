@@ -39,8 +39,8 @@
 | PJ-027 | Shell eligibility probe and pj-aware wrappers | 3 | PJ-003, PJ-004, PJ-006, PJ-020, PJ-023 | ✅ Done | ✅ | ✅ | 910cadf | — |
 | PJ-028 | `pj init` interactive hooks (zsh, bash >= 4, fish) | 3 | PJ-027 | ✅ Done | ✅ | ✅ | b912bac | — |
 | PJ-029 | Shell activation safety matrix, parity, CI shells | 2 | PJ-027, PJ-028 | ✅ Done | ✅ | ✅ | accb24f | — |
-| PJ-030 | Differential parity harness and jobs matrix | 3 | PJ-009..PJ-023, PJ-026, PJ-027..PJ-029 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-031 | Upstream parity corpus adaptation and `parity-full` lane | 3 | PJ-030 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-030 | Differential parity harness and jobs matrix | 3 | PJ-009..PJ-023, PJ-026, PJ-027..PJ-029 | ✅ Done | ✅ | ✅ | f8c16dd | — |
+| PJ-031 | Upstream parity corpus adaptation and `parity-full` lane | 3 | PJ-030 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-032 | Benchmarks, fixture generator, demo command | 2 | PJ-010, PJ-012, PJ-013, PJ-014, PJ-015, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-033 | README, launch narrative, install script | 2 | PJ-003, PJ-027, PJ-028, PJ-029, PJ-030, PJ-031, PJ-032 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-034 | Homebrew tap and cargo install verification | 2 | PJ-002, PJ-033 | ⏳ Pending | ❌ | ❌ | — | — |

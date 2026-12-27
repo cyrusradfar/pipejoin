@@ -26,6 +26,9 @@ check: fmt-check clippy test
 parity:
     PJ_PARITY_CASES=${PJ_PARITY_CASES:-64} cargo test -p pipejoin-cli --test parity -- --nocapture
 
+parity-full:
+    ./scripts/parity-full.sh
+
 verify: check
     PJ_PARITY_CASES=${PJ_PARITY_CASES:-16} cargo test -p pipejoin-cli --test parity -- --nocapture
     cargo build --release --locked

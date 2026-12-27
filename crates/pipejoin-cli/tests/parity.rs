@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "parity_corpus/mod.rs"]
+mod parity_corpus;
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 const LOCALE_KEYS: [&str; 5] = ["LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LANG"];
@@ -1507,4 +1510,118 @@ fn jobs_matrix_and_explain_paths() {
     check_explain_profile_fallback_and_tier2(&ctx, &fixtures);
     check_explain_serial_reasons(&ctx, &fixtures);
     check_explain_locale_gate(&ctx, &fixtures);
+}
+
+#[test]
+fn upstream_corpus_adaptation() {
+    let Some(dir) = std::env::var_os("PJ_PARITY_CORPUS_DIR") else {
+        eprintln!("corpus lane not requested: run `just parity-full` (sets PJ_PARITY_CORPUS_DIR)");
+        return;
+    };
+    let ctx = Ctx::new("corpus");
+    let (cases, reports) = parity_corpus::adapt_corpus(Path::new(&dir))
+        .unwrap_or_else(|error| panic!("corpus adaptation failed: {error}"));
+    let mut total = 0_usize;
+    for report in &reports {
+        eprintln!(
+            "corpus suite={} cases={} skipped={}",
+            report.suite, report.cases, report.skipped
+        );
+        for note in &report.notes {
+            eprintln!("corpus note [{}]: {note}", report.suite);
+        }
+        assert!(
+            report.cases > 0,
+            "suite {} produced no adapted cases",
+            report.suite
+        );
+        total += report.cases;
+    }
+    assert!(total > 0, "no corpus cases adapted");
+    for (index, corpus_case) in cases.iter().enumerate() {
+        let provenance = format!(
+            "{}:{}:{}#{}",
+            corpus_case.suite, corpus_case.reference, corpus_case.file, corpus_case.case_id
+        );
+        let input_id = format!("corpus:{provenance}");
+        let case = Case {
+            id: format!("corpus-{index}-{provenance}"),
+            input: InputFixture::single(&input_id, &corpus_case.input),
+            forms: Forms::Core(corpus_case.pipeline.clone()),
+            wrapper_smoke: false,
+        };
+        run_case(&ctx, &case);
+    }
+    eprintln!("corpus: total cases={total} suites={}", reports.len());
+}
+
+fn run_fetch(script: &Path, manifest: &Path, dest: &Path) -> Output {
+    Command::new("/bin/sh")
+        .arg(script)
+        .arg(manifest)
+        .arg(dest)
+        .output()
+        .expect("run fetch script")
+}
+
+fn assert_fetch_failed(output: &Output, needle: &str) {
+    assert!(!output.status.success(), "fetch must fail closed");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(needle),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn corpus_fetch_script_fails_closed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = root.join("scripts/fetch-parity-corpus.sh");
+    let temp = temp_dir("fetch-script");
+    let source = temp.join("source.bin");
+    std::fs::write(&source, b"corpus bytes\n").expect("write source");
+    let url = format!("file://{}", source.display());
+    let good_sha = "60768129b0e7f7e33f71726ab611e176ff39af88e6946e889e305b4043338ee2";
+
+    let bad_manifest = temp.join("bad.manifest");
+    std::fs::write(
+        &bad_manifest,
+        format!("testsuite|file|ref|{url}|0000000000000000000000000000000000000000000000000000000000000000|raw/x|MIT\n"),
+    )
+    .expect("write bad manifest");
+    let bad_dest = temp.join("bad-dest");
+    let bad = run_fetch(&script, &bad_manifest, &bad_dest);
+    assert_fetch_failed(&bad, "checksum mismatch");
+    assert!(!bad_dest.join("raw/x").exists());
+
+    let good_manifest = temp.join("good.manifest");
+    std::fs::write(
+        &good_manifest,
+        format!("testsuite|file|ref|{url}|{good_sha}|raw/x|MIT\n"),
+    )
+    .expect("write good manifest");
+    let good_dest = temp.join("good-dest");
+    let good = run_fetch(&script, &good_manifest, &good_dest);
+    assert!(good.status.success(), "good fetch failed");
+    assert_eq!(
+        std::fs::read(good_dest.join("raw/x")).expect("fetched file"),
+        b"corpus bytes\n"
+    );
+    std::fs::write(good_dest.join("raw/x"), b"corrupted cache").expect("corrupt cached file");
+    let cached_bad = run_fetch(&script, &good_manifest, &good_dest);
+    assert_fetch_failed(&cached_bad, "checksum mismatch for cached");
+
+    let missing_manifest = temp.join("missing.manifest");
+    std::fs::write(
+        &missing_manifest,
+        format!(
+            "testsuite|file|ref|file://{}/missing.bin|{good_sha}|raw/y|MIT\n",
+            temp.display()
+        ),
+    )
+    .expect("write missing manifest");
+    let missing_dest = temp.join("missing-dest");
+    let missing = run_fetch(&script, &missing_manifest, &missing_dest);
+    assert_fetch_failed(&missing, "download failed");
+    let _ = std::fs::remove_dir_all(&temp);
 }

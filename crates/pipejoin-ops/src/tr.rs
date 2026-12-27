@@ -102,8 +102,21 @@ fn has_posix_class(text: &str) -> bool {
         .any(|pair| pair[0] == b'[' && matches!(pair[1], b':' | b'=' | b'.'))
 }
 
+fn has_repeat_expression(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for index in 0..bytes.len() {
+        if bytes[index] == b'['
+            && bytes.get(index + 2) == Some(&b'*')
+            && bytes[index + 3..].contains(&b']')
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn parse_set(text: &str) -> Option<Vec<u8>> {
-    if has_posix_class(text) {
+    if has_posix_class(text) || has_repeat_expression(text) {
         return None;
     }
     let tokens = tokenize_set(text)?;
@@ -371,6 +384,9 @@ mod tests {
             &["tr", "[:space:]", "x"],
             &["tr", "[=a=]", "x"],
             &["tr", "[.a.]", "x"],
+            &["tr", "abcd", "[]*]"],
+            &["tr", "abc", "[x*]y"],
+            &["tr", "abc", "[b*0]"],
             &["tr", "abc", ""],
             &["tr", "--", "a", "x"],
             &["tr", "a"],
