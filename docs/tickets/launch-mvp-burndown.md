@@ -4,7 +4,7 @@
 **Design:** `docs/design/launch-mvp.md`
 **Tickets:** `docs/tickets/launch-mvp.md`
 **Total Story Points:** 84
-**Status:** NOT STARTED (design review completed 2026-12-26; awaiting user sign-off)
+**Status:** NOT STARTED (design approved 2026-12-26; ready for execution)
 
 ## Story Point Breakdown
 
@@ -84,12 +84,12 @@
 
 ## Execution Readiness
 
-- [x] Design written: `docs/design/launch-mvp.md` (Status: Proposed; awaiting user sign-off)
+- [x] Design written: `docs/design/launch-mvp.md` (Status: Approved 2026-12-26)
 - [x] Tickets written: `docs/tickets/launch-mvp.md`
 - [x] Burndown written (this file)
 - [x] Private repo created: `cyrusradfar/pipejoin` (planning commit)
 - [x] Design review completed and approvals recorded in design §9 (2026-12-26), including re-review of shell activation and parity validation
-- [ ] User approves revised requirements/design/tickets (`/orchestrate-review design`)
+- [x] User approved revised requirements/design/tickets (2026-12-26; "signing off")
 - [ ] Toolchain verified in repo: workspace + justfile + CI (PJ-001/PJ-002)
 - [ ] Quality gates defined per ticket (lint + parity tests)
 - [ ] Dependencies mapped (see table)
@@ -102,7 +102,7 @@
 | Requirements/UX | product-designer perspective | ✅ Approved | 2026-12-26 | Scope 35 tickets/84 SP; normal `\|` works without typing `pj` via opt-in Phase 4 hooks/wrappers, explicit `pj` stays for explain/jobs/tests; shell safety checks, `PJ_DISABLE`, supported shells and limits documented; `--explain` accurate incl. locale fallback; README honest on C locale, 8 MiB NUL-free eligibility, serial `jq`, in-memory sort, measured numbers; no site |
 | Technical design | systems-architect / EM perspective | ✅ Approved | 2026-12-26 | Pure `apply_input_profile` + `plan_parallelism`; CLI-edge locale gate (LC_ALL > category > LANG) delegates non-C to `/bin/sh -c`; activation in `pipejoin-cli` (embedded hooks, static eligibility, argv[0] wrappers, absolute `exec` passthrough); no new crates/thread-pool; supported runs no OS pipes across barriers; parallel sort independent of prefix; Tier 2 running accumulator in input order; max 3 SP per ticket |
 | QA | qa-engineer perspective | ✅ Approved | 2026-12-26 | Live host `/bin/sh -c` oracle under `LC_ALL=C` on same bytes; compare stdout bytes + exit status only; regular-file + pipe inputs; jobs matrix 1/default/4 vs host; `--explain` path assertions; no pj-generated goldens; seeded differential suite; adapted upstream corpus fetched pinned+checksummed to gitignored `target/corpus/` for `just parity-full`, offline smoke in CI; PTY hook tests (zsh, bash >= 4, fish) + wrapper guards/passthrough; CI macOS+Linux installs shells and pins jq 1.7.1 |
-| User sign-off | user | ⏳ Pending | — | Explicit approval of revised design required; then run `/orchestrate-execute launch-mvp` |
+| User sign-off | user | ✅ Approved | 2026-12-26 | Explicit approval ("signing off") of revised design (35 tickets/84 SP); allows `/orchestrate-execute launch-mvp`; public repo switch and Homebrew tap still need explicit go-ahead at release time |
 
 ## Handoff Tracking
 

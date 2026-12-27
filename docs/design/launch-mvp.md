@@ -1,6 +1,6 @@
 # Launch MVP Design: Pipejoin v0.1.0
 
-* **Status:** Proposed (awaiting user sign-off)
+* **Status:** Approved (2026-12-26; user sign-off recorded in §9)
 * **Date:** 2026-12-26
 * **ADR:** `docs/init-vision.md` (ADR-0001)
 * **Tickets:** `docs/tickets/launch-mvp.md`
@@ -1085,8 +1085,8 @@ design was re-reviewed on 2026-12-26:
 
 ### Open questions / structural gates
 
-- Design review blockers are resolved (§9). The only planning gate left is explicit
-  user sign-off on this revised design.
+- Design review blockers are resolved (§9) and the user approved the revised design on
+  2026-12-26. Execution proceeds with `/orchestrate-execute launch-mvp`.
 - At release time, two user gates remain: approval to make `cyrusradfar/pipejoin`
   public, and approval to create/use a public Homebrew tap.
 
@@ -1185,4 +1185,4 @@ Scope added after the first review at the user's direction:
 | Systems architect | ✅ Approved | 2026-12-26 | Pure `apply_input_profile` and `plan_parallelism` in `pipejoin-ir`; CLI-edge locale gate before parsing (LC_ALL > category > LANG for CTYPE/COLLATE/NUMERIC) delegating non-C to whole host fallback; shell activation in `pipejoin-cli` with embedded hooks, static eligibility reuse, argv[0] wrappers and absolute-path `exec` passthrough; no new crates/deps; properties drive lowering/fusion/parallelism; FP sum in input order. |
 | Product designer | ✅ Approved | 2026-12-26 | Once a hook or wrapper is active, normal `|` needs no `pj`; explicit `pj` stays for explain/jobs/tests; shell safety checks and `PJ_DISABLE`; supported shells (zsh 5.x, bash >= 4.0, fish) and limits (bash 3.2, absolute `/bin/sh`, multi-command scripts) documented; `--explain` reports enabled plan or exact serial reason and locale fallback; README states C-locale envelope, 8 MiB NUL-free rule, serial `jq`, in-memory sort, activation steps, honest benchmark numbers; no site. |
 | QA engineer | ✅ Approved | 2026-12-26 | Live host `/bin/sh -c` oracle under `LC_ALL=C` on same bytes; stdout bytes + exit status; regular-file and pipe input; jobs matrix 1/default/4 must match host; `--explain` path/count/reason assertions; no pj-generated goldens; seeded differential suite; adapted upstream corpora with pinned checksummed snapshots fetched only to gitignored `target/corpus/` for `just parity-full`, offline smoke in CI; PTY hook tests (zsh, bash >= 4, fish) and wrapper guard/passthrough/recursion tests; CI macOS+Linux installs shells and pins jq 1.7.1. |
-| User sign-off | ⏳ Pending | — | Explicit approval of this revised design required. After approval, run `/orchestrate-execute launch-mvp`. |
+| User sign-off | ✅ Approved | 2026-12-26 | Explicit user approval ("signing off") of revised design: 35 tickets, 84 SP, Phase 4 shell activation after functionality, locale gate, live-oracle parity + adapted upstream corpus lane. Allows `/orchestrate-execute launch-mvp`; public repo switch and Homebrew tap still need explicit go-ahead at release time. |

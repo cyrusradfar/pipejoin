@@ -6,7 +6,7 @@ OpenCode loads this file automatically. This repo is OpenCode-only — there is 
 
 **Pipejoin** (`pj`) is a single-binary Rust CLI that parses a Unix pipeline and executes a fused, zero-copy native program, with no external compiler toolchain. Read `docs/init-vision.md` (ADR-0001) before any design or code work — it is the source of truth for architecture, constraints, and success criteria.
 
-Current state: launch MVP planned (`docs/design/launch-mvp.md`, `docs/tickets/launch-mvp.md`, `docs/tickets/launch-mvp-burndown.md`; 35 tickets, 84 SP, awaiting design sign-off). No Cargo workspace, justfile, or CI exists yet. Do not assume paths or commands that have not landed; PJ-001/PJ-002 create and verify them and then record the toolchain here.
+Current state: launch MVP approved 2026-12-26 (`docs/design/launch-mvp.md`, `docs/tickets/launch-mvp.md`, `docs/tickets/launch-mvp-burndown.md`; 35 tickets, 84 SP, execution starting). No Cargo workspace, justfile, or CI exists yet. Do not assume paths or commands that have not landed; PJ-001/PJ-002 create and verify them and then record the toolchain here.
 
 ## Non-negotiable product constraints
 
