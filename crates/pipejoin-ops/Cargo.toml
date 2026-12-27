@@ -1,0 +1,16 @@
+[package]
+name = "pipejoin-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command adapters and Tier 1 streaming operators for Pipejoin"
+
+[dependencies]
+pipejoin-ir = { path = "../pipejoin-ir" }
+pipejoin-syntax = { path = "../pipejoin-syntax" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

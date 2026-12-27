@@ -1,0 +1,22 @@
+[package]
+name = "pipejoin-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Thin pj command-line entrypoint for Pipejoin"
+
+[[bin]]
+name = "pj"
+path = "src/main.rs"
+
+[dependencies]
+pipejoin-ir = { path = "../pipejoin-ir" }
+pipejoin-ops = { path = "../pipejoin-ops" }
+pipejoin-runtime = { path = "../pipejoin-runtime" }
+pipejoin-syntax = { path = "../pipejoin-syntax" }
+thiserror.workspace = true
+
+[lints]
+workspace = true
