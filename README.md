@@ -2,6 +2,10 @@
 
 `pj` runs supported Unix pipelines as one fused, zero-copy Rust process. It targets data-heavy shell work: filtering logs, counting matches, projecting JSONL fields, sorting, grouping, and summing multi-megabyte files. Output bytes and exit codes match `/bin/sh -c` under `LC_ALL=C`. Unsupported work falls back to the host shell.
 
+Installing `pj` is additive. It does not change how `|` works in your shell, and it does not edit your rc files. Transparent routing is opt-in: add one line to your bash or zsh profile (`eval "$(pj init bash)"` or `eval "$(pj init zsh)"`, or `pj init fish | source` for fish). See [Interactive shell hooks](#interactive-shell-hooks) for directions and limits.
+
+Pipejoin is open source under MIT OR Apache-2.0. To help extend coverage, pick a PR-sized mission from the [mission board](docs/missions.md).
+
 ## Results at a glance
 
 All rows are measured snapshots from committed records. Hosts, methods, and inputs differ, so the rows are never pooled. Speedups depend on host, pipeline, input size, and JIT cache state.
@@ -350,7 +354,9 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 
 ## Contributing
 
-- Read [`AGENTS.md`](AGENTS.md), [`docs/design/launch-mvp.md`](docs/design/launch-mvp.md), and [`docs/init-vision.md`](docs/init-vision.md).
+Pipejoin is open source under MIT OR Apache-2.0, and the architecture is built for community-added commands, flags, and passes. The [mission board](docs/missions.md) lists PR-sized coverage gaps with scope, dependencies, and parity checks. Pick a mission, open an issue with its ID, and send a PR.
+
+- Read [`AGENTS.md`](AGENTS.md), [`docs/missions.md`](docs/missions.md), [`docs/design/launch-mvp.md`](docs/design/launch-mvp.md), and [`docs/init-vision.md`](docs/init-vision.md).
 - Add a command as an adapter in `pipejoin-ops` plus an operator/lowering path; add a parity case for host behavior and explain assertions for the plan.
 - Run `just check`, `just parity`, `just parity-full`, and `just verify` before opening a PR. Complexity ceiling is strictly below 10; no `.unwrap()`/`.expect()` in production paths.
 - Parity expectations come from the live host oracle or structural explain assertions, never committed pj-generated goldens.

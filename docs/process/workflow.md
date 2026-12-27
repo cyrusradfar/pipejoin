@@ -17,6 +17,15 @@ The Orchestrator runs the loop; specialists review and implement.
 Preferred flow: plan → review → execute → release. No code changes outside an approved
 ticket unless the user explicitly directs otherwise.
 
+## Open-source contributors
+
+Community contributors work from [`docs/missions.md`](../missions.md). Pick a mission,
+open an issue with its ID, branch `mission/m-xx-short-name`, write the failing parity test
+first, and follow the mission's definition of done. Run the same gates as maintainers:
+`just check`, `just parity`, `just parity-full`, and `just verify` before opening one PR
+per mission. Design missions produce a design note before implementation starts.
+Maintainers keep the mission board and the README supported table current.
+
 ## Roles (when subagents are available)
 
 ```
