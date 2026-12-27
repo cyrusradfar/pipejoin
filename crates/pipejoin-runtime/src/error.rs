@@ -17,6 +17,15 @@ pub enum RuntimeError {
     /// Internal runtime failure.
     #[error("runtime failure: {0}")]
     Internal(String),
+    /// Worker thread failure or panic.
+    #[error("worker failure: {0}")]
+    Worker(String),
+    /// Worker channel closed before a chunk completed.
+    #[error("worker channel closed before chunk {chunk} completed")]
+    ChannelClosed {
+        /// Chunk index whose messages were interrupted.
+        chunk: usize,
+    },
 }
 
 impl RuntimeError {

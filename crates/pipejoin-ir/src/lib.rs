@@ -1,5 +1,12 @@
 //! Typed pipeline IR, optimization passes, input-profile lowering, and planning.
 
+mod parallel;
+
+pub use parallel::{
+    PARALLEL_PREFIX_MIN_BYTES, PARALLEL_SORT_MIN_BYTES, ParallelPlan, ParallelThresholds,
+    SerialReason, StageRange, plan_parallelism,
+};
+
 use std::path::PathBuf;
 
 /// Optimization pass error.

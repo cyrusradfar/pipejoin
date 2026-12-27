@@ -43,6 +43,7 @@ pub enum Input {
 /// Multi-file/stdin fallback stream.
 pub struct StreamInput {
     stdin_mode: bool,
+    stdin_done: bool,
     pending_paths: VecDeque<PathBuf>,
     reader: Option<Box<dyn Read>>,
     status: i32,
@@ -64,6 +65,7 @@ impl StreamInput {
     fn from_paths(paths: Vec<PathBuf>) -> Self {
         Self {
             stdin_mode: paths.is_empty(),
+            stdin_done: false,
             pending_paths: paths.into(),
             reader: None,
             status: 0,
@@ -71,14 +73,18 @@ impl StreamInput {
     }
 
     fn open_next(&mut self) -> bool {
+        if self.stdin_mode {
+            if self.stdin_done {
+                self.reader = None;
+                return false;
+            }
+            self.stdin_done = true;
+            self.reader = Some(Box::new(StdinReader));
+            return true;
+        }
         if self.pending_paths.is_empty() {
             self.reader = None;
             return false;
-        }
-        if self.stdin_mode {
-            self.reader = Some(Box::new(StdinReader));
-            self.pending_paths.clear();
-            return true;
         }
         while let Some(path) = self.pending_paths.pop_front() {
             match File::open(&path) {
@@ -385,6 +391,24 @@ fn probe_single_file(path: &std::path::Path, scan_nul: bool) -> InputProfile {
     InputProfile::SingleRegular {
         size_bytes: size,
         nul_free,
+    }
+}
+
+/// Probe input for an explain/execution plan, scanning for NUL only when required.
+#[must_use]
+pub fn probe_input_for_plan(
+    source: &Source,
+    scan_nul_required: bool,
+    prefix_min_bytes: u64,
+) -> InputProfile {
+    let base = probe_input(source, false);
+    match base {
+        InputProfile::SingleRegular { size_bytes, .. }
+            if scan_nul_required || size_bytes >= prefix_min_bytes =>
+        {
+            probe_input(source, true)
+        }
+        other => other,
     }
 }
 

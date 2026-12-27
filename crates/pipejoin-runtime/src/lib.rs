@@ -4,15 +4,20 @@ mod engine;
 mod error;
 mod input;
 mod output;
+mod parallel;
 
 pub use engine::{FusedChain, RunOutcome, execute_chain};
 pub use error::RuntimeError;
 pub use input::{
-    Input, Record, STREAM_CHUNK_BYTES, ScanFlow, lines_in_slice, probe_input, scan_slice,
+    Input, Record, STREAM_CHUNK_BYTES, ScanFlow, lines_in_slice, probe_input, probe_input_for_plan,
+    scan_slice,
 };
 pub use output::OutputWriter;
+pub use parallel::{PREFIX_BATCH_BYTES, PREFIX_CHANNEL_BATCHES, PipelineOutcome, execute_planned};
 
 #[cfg(test)]
 mod op_tests;
+#[cfg(test)]
+mod parallel_tests;
 #[cfg(test)]
 mod tests;

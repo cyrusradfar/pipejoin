@@ -20,7 +20,13 @@ fn map_operator_error(error: OperatorError, stage: usize) -> RuntimeError {
 fn map_downstream_error(error: RuntimeError, _stage: usize) -> OperatorError {
     match error {
         RuntimeError::Operator { stage, message } => OperatorError::Stage { stage, message },
-        other => OperatorError::Io(std::io::Error::other(other.to_string())),
+        RuntimeError::Io(error) => OperatorError::Io(error),
+        RuntimeError::Internal(message) | RuntimeError::Worker(message) => {
+            OperatorError::Message(message)
+        }
+        RuntimeError::ChannelClosed { chunk } => {
+            OperatorError::Message(format!("worker channel closed before chunk {chunk}"))
+        }
     }
 }
 

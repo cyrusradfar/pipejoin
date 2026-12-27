@@ -117,14 +117,23 @@ fn help_and_version_exit_zero() {
 }
 
 mod explain_tests {
+    use crate::explain::parallel_line;
     use crate::render_explain;
     use pipejoin_ir::{
-        AggregateSpec, InputProfile, PassManager, PipelineIr, PlanItem, RowStatus, Source, Stage,
-        StageOp, StageRow, Tier, apply_input_profile,
+        AggregateSpec, InputProfile, ParallelThresholds, PassManager, PipelineIr, PlanItem,
+        RowStatus, Source, Stage, StageOp, StageRow, Tier, apply_input_profile, plan_parallelism,
     };
     use pipejoin_ops::{CommandRegistry, build_pipeline};
 
-    const NUL_FREE: InputProfile = InputProfile::SingleRegular {
+    const LARGE: InputProfile = InputProfile::SingleRegular {
+        size_bytes: 8 * 1024 * 1024,
+        nul_free: true,
+    };
+    const LARGE_BINARY: InputProfile = InputProfile::SingleRegular {
+        size_bytes: 8 * 1024 * 1024,
+        nul_free: false,
+    };
+    const SMALL: InputProfile = InputProfile::SingleRegular {
         size_bytes: 100,
         nul_free: true,
     };
@@ -142,10 +151,15 @@ mod explain_tests {
         PassManager::new().run(lowered).expect("passes")
     }
 
+    fn rendered(pipeline: &str, profile: &InputProfile, jobs: usize) -> String {
+        let ir = planned(pipeline, profile);
+        let parallel = plan_parallelism(&ir, profile, jobs, &ParallelThresholds::default());
+        render_explain(pipeline, &ir, None, &parallel)
+    }
+
     #[test]
     fn all_fused_snapshot() {
         let pipeline = "cat data.txt | grep foo | cut -d: -f1";
-        let ir = planned(pipeline, &NUL_FREE);
         let expected = "\
 Pipeline: cat data.txt | grep foo | cut -d: -f1
 Stage 1: source | cat data.txt | op=cat-source | Tier 1 | group=none
@@ -161,31 +175,53 @@ Summary:
   Forks eliminated: 2
   OS-pipe copies eliminated: 2
   Fallback boundaries: 0
+Parallel: enabled (jobs=4, prefix=stages 2-3, parallel_sort=none, thresholds=prefix>=8388608,sort>=8388608)
 ";
-        assert_eq!(render_explain(pipeline, &ir, None), expected);
+        assert_eq!(rendered(pipeline, &LARGE, 4), expected);
     }
 
     #[test]
     fn sort_barrier_snapshot_has_no_fallback_boundaries() {
         let pipeline = "cat data.txt | grep a | sort -n | uniq -c | wc -l";
-        let ir = planned(pipeline, &NUL_FREE);
-        let text = render_explain(pipeline, &ir, None);
-        assert!(
-            text.contains("Stage 3: supported | sort -n | op=sort | Tier 1 | group=2 | barrier\n")
+        let text = rendered(pipeline, &LARGE, 4);
+        assert_contains_all(
+            &text,
+            &[
+                "Stage 3: supported | sort -n | op=sort | Tier 1 | group=2 | barrier\n",
+                "  Supported stages: 4\n",
+                "  Fusion groups: 3\n",
+                "  Processes spawned by Pipejoin: 1\n",
+                "  Forks eliminated: 4\n",
+                "  OS-pipe copies eliminated: 4\n",
+                "  Fallback boundaries: 0\n",
+                "Parallel: enabled (jobs=4, prefix=stages 2-2, parallel_sort=stages 3, thresholds=prefix>=8388608,sort>=8388608)\n",
+            ],
         );
-        assert!(text.contains("  Supported stages: 4\n"));
-        assert!(text.contains("  Fusion groups: 3\n"));
-        assert!(text.contains("  Processes spawned by Pipejoin: 1\n"));
-        assert!(text.contains("  Forks eliminated: 4\n"));
-        assert!(text.contains("  OS-pipe copies eliminated: 4\n"));
-        assert!(text.contains("  Fallback boundaries: 0\n"));
+    }
+
+    #[test]
+    fn empty_prefix_sort_plan_is_enabled() {
+        let pipeline = "sort";
+        let text = rendered(pipeline, &LARGE, 4);
+        assert_contains_all(
+            &text,
+            &[
+                "Stage 1: supported | sort | op=sort | Tier 1 | group=1 | barrier\n",
+                "  Supported stages: 1\n",
+                "  Fusion groups: 1\n",
+                "  Forks eliminated: 0\n",
+                "  Fallback boundaries: 0\n",
+                "Parallel: enabled (jobs=4, prefix=none, parallel_sort=stages 1, thresholds=prefix>=8388608,sort>=8388608)\n",
+            ],
+        );
     }
 
     #[test]
     fn mixed_fallback_multi_stage_opaque_run_counts() {
         let pipeline = "cat data.txt | grep a | unknown1 --x | unknown2 --y | wc -l";
-        let ir = planned(pipeline, &NUL_FREE);
-        let text = render_explain(pipeline, &ir, None);
+        let ir = planned(pipeline, &LARGE);
+        let parallel = plan_parallelism(&ir, &LARGE, 4, &ParallelThresholds::default());
+        let text = render_explain(pipeline, &ir, None, &parallel);
         assert_contains_all(
             &text,
             &[
@@ -199,6 +235,7 @@ Summary:
                 "  Forks eliminated: 1\n",
                 "  OS-pipe copies eliminated: 1\n",
                 "  Fallback boundaries: 3\n",
+                "Parallel: serial (reason=fallback present)\n",
             ],
         );
         let summary = ir.summary().expect("summary");
@@ -217,8 +254,6 @@ Summary:
             size_bytes: 10,
             nul_free: false,
         };
-        let ir = planned(pipeline, &binary);
-        let text = render_explain(pipeline, &ir, None);
         let expected = "\
 Pipeline: grep a | wc -l
 Stage 1: opaque | grep a | op=grep | Tier 1 | group=none | fallback=profile fallback
@@ -233,27 +268,32 @@ Summary:
   Forks eliminated: 0
   OS-pipe copies eliminated: 0
   Fallback boundaries: 1
+Parallel: serial (reason=fallback present)
 ";
-        assert_eq!(text, expected);
+        assert_eq!(rendered(pipeline, &binary, 4), expected);
     }
 
     #[test]
     fn whole_fallback_shape_and_optional_detail() {
         let ir = PipelineIr::whole_fallback("cat a && grep b", None);
-        assert_eq!(
-            render_explain("cat a && grep b", &ir, None),
-            "Pipeline: cat a && grep b\nWhole-pipeline fallback\n"
+        let parallel = plan_parallelism(
+            &ir,
+            &InputProfile::Streamed,
+            4,
+            &ParallelThresholds::default(),
         );
         assert_eq!(
-            render_explain("cat a && grep b", &ir, Some("non-C locale")),
-            "Pipeline: cat a && grep b\nWhole-pipeline fallback (non-C locale)\n"
+            render_explain("cat a && grep b", &ir, None, &parallel),
+            "Pipeline: cat a && grep b\nWhole-pipeline fallback\nParallel: serial (reason=fallback present)\n"
+        );
+        assert_eq!(
+            render_explain("cat a && grep b", &ir, Some("non-C locale"), &parallel),
+            "Pipeline: cat a && grep b\nWhole-pipeline fallback (non-C locale)\nParallel: serial (reason=fallback present)\n"
         );
         let syntax = build_pipeline("cat a && grep b", &CommandRegistry::new());
-        assert!(syntax.is_whole_fallback());
-        let text = render_explain("cat a && grep b", &syntax, None);
+        let text = render_explain("cat a && grep b", &syntax, None, &parallel);
         assert!(!text.contains("Summary"));
         assert!(!text.contains("Supported"));
-        assert!(!text.contains("Parallel"));
     }
 
     #[test]
@@ -280,7 +320,8 @@ Summary:
             whole_fallback: None,
         };
         let ir = PassManager::new().run(ir).expect("passes");
-        let text = render_explain(raw, &ir, None);
+        let parallel = plan_parallelism(&ir, &LARGE, 4, &ParallelThresholds::default());
+        let text = render_explain(raw, &ir, None, &parallel);
         let expected = "\
 Pipeline: awk '{s += $1} END {print s}'
 Stage 1: supported | awk '{s += $1} END {print s}' | op=awk-sum | Tier 2 (Cranelift) | group=1
@@ -294,6 +335,7 @@ Summary:
   Forks eliminated: 0
   OS-pipe copies eliminated: 0
   Fallback boundaries: 0
+Parallel: serial (reason=no chunk-safe leading stage or sort stage)
 ";
         assert_eq!(text, expected);
     }
@@ -301,7 +343,6 @@ Summary:
     #[test]
     fn identity_cat_removed_and_source_rows_snapshot() {
         let pipeline = "cat data.txt | cat | wc -l";
-        let ir = planned(pipeline, &NUL_FREE);
         let expected = "\
 Pipeline: cat data.txt | cat | wc -l
 Stage 1: source | cat data.txt | op=cat-source | Tier 1 | group=none
@@ -317,15 +358,67 @@ Summary:
   Forks eliminated: 2
   OS-pipe copies eliminated: 2
   Fallback boundaries: 0
+Parallel: serial (reason=no chunk-safe leading stage or sort stage)
 ";
-        assert_eq!(render_explain(pipeline, &ir, None), expected);
-        let bare = planned("cat", &NUL_FREE);
-        let bare_text = render_explain("cat", &bare, None);
-        assert!(
-            bare_text.contains("Stage 1: removed | cat | op=cat-identity | Tier 1 | group=none\n")
+        assert_eq!(rendered(pipeline, &LARGE, 4), expected);
+        let bare = rendered("cat", &LARGE, 4);
+        assert_contains_all(
+            &bare,
+            &[
+                "Stage 1: removed | cat | op=cat-identity | Tier 1 | group=none\n",
+                "  Supported stages: 0\n",
+                "  Fusion groups: 0\n",
+                "  Forks eliminated: 0\n",
+                "Parallel: serial (reason=no chunk-safe leading stage or sort stage)\n",
+            ],
         );
-        assert!(bare_text.contains("  Supported stages: 0\n"));
-        assert!(bare_text.contains("  Fusion groups: 0\n"));
-        assert!(bare_text.contains("  Forks eliminated: 0\n"));
+    }
+
+    #[test]
+    fn every_serial_reason_appears_in_parallel_line() {
+        let pipeline = "grep -a x";
+        let ir = planned(pipeline, &SMALL);
+        let jobs_one = plan_parallelism(&ir, &LARGE, 1, &ParallelThresholds::default());
+        assert_eq!(parallel_line(&jobs_one), "Parallel: serial (reason=jobs=1)");
+        let multiple = plan_parallelism(
+            &ir,
+            &InputProfile::MultipleFiles,
+            4,
+            &ParallelThresholds::default(),
+        );
+        assert_eq!(
+            parallel_line(&multiple),
+            "Parallel: serial (reason=multiple files)"
+        );
+        let streamed = plan_parallelism(
+            &ir,
+            &InputProfile::Streamed,
+            4,
+            &ParallelThresholds::default(),
+        );
+        assert_eq!(
+            parallel_line(&streamed),
+            "Parallel: serial (reason=streamed input)"
+        );
+        let small = plan_parallelism(&ir, &SMALL, 4, &ParallelThresholds::default());
+        assert_eq!(
+            parallel_line(&small),
+            "Parallel: serial (reason=small input)"
+        );
+        let binary = plan_parallelism(&ir, &LARGE_BINARY, 4, &ParallelThresholds::default());
+        assert_eq!(
+            parallel_line(&binary),
+            "Parallel: serial (reason=binary input)"
+        );
+        let custom = ParallelThresholds {
+            prefix_min_bytes: 10,
+            sort_min_bytes: 20,
+        };
+        let large = planned("cat data.txt | grep -a x", &LARGE);
+        let enabled = plan_parallelism(&large, &LARGE, 8, &custom);
+        assert_eq!(
+            parallel_line(&enabled),
+            "Parallel: enabled (jobs=8, prefix=stages 2-2, parallel_sort=none, thresholds=prefix>=10,sort>=20)"
+        );
     }
 }

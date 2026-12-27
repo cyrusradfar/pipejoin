@@ -2,6 +2,9 @@
 
 use std::ffi::{OsStr, OsString};
 
+use pipejoin_ir::PlanItem;
+use pipejoin_runtime::{Input, OutputWriter, execute_planned};
+
 /// Maximum worker count accepted by `--jobs`.
 pub const MAX_JOBS: u16 = 256;
 /// Default worker count cap.
@@ -173,6 +176,53 @@ fn print_help() {
     print!("{HELP}");
 }
 
+fn has_unsupported_items(planned: &crate::explain::PlannedPipeline) -> bool {
+    planned.ir.is_whole_fallback()
+        || planned
+            .ir
+            .items
+            .iter()
+            .any(|item| matches!(item, PlanItem::Opaque(_)))
+}
+
+fn execute_supported_plan(planned: &crate::explain::PlannedPipeline, jobs: usize) -> i32 {
+    if has_unsupported_items(planned) {
+        eprintln!("pj: fallback orchestrator is wired by PJ-023");
+        return 1;
+    }
+    let mut input = match Input::open(&planned.ir.source) {
+        Ok(input) => input,
+        Err(error) => {
+            eprintln!("pj: {error}");
+            return 1;
+        }
+    };
+    let mut sink = OutputWriter::new(std::io::stdout());
+    let executed = execute_planned(
+        &planned.ir,
+        &planned.profile,
+        &mut input,
+        jobs,
+        planned.parallel.thresholds,
+        &mut sink,
+    );
+    match executed {
+        Ok(outcome) => match sink.finish() {
+            Ok(_) => outcome.exit_status(),
+            Err(error) if error.is_broken_pipe() => outcome.exit_status(),
+            Err(error) => {
+                eprintln!("pj: {error}");
+                1
+            }
+        },
+        Err(error) if error.is_broken_pipe() => 0,
+        Err(error) => {
+            eprintln!("pj: {error}");
+            1
+        }
+    }
+}
+
 fn run_action(options: &CliOptions) -> i32 {
     match &options.action {
         CliAction::Help => {
@@ -184,14 +234,14 @@ fn run_action(options: &CliOptions) -> i32 {
             0
         }
         CliAction::Run { pipeline, explain } => {
+            let jobs = effective_jobs(options.jobs);
             if *explain {
-                let text = crate::explain::explain_pipeline(pipeline);
+                let text = crate::explain::explain_pipeline(pipeline, jobs);
                 print!("{text}");
                 return 0;
             }
-            // Pipeline execution is wired by PJ-023.
-            let _ = effective_jobs(options.jobs);
-            0
+            let planned = crate::explain::plan_pipeline(pipeline, jobs);
+            execute_supported_plan(&planned, jobs)
         }
     }
 }

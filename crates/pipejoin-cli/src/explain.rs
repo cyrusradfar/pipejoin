@@ -1,12 +1,20 @@
-//! `--explain` planning and human-readable renderer.
+//! Planning and stable `--explain` renderer.
 
 use std::fmt::Write as _;
 
 use pipejoin_ir::{
-    PassManager, PipelineIr, PlanItem, RowStatus, StageRow, Tier, apply_input_profile,
+    InputProfile, ParallelPlan, ParallelThresholds, PassManager, PipelineIr, PlanItem, RowStatus,
+    SerialReason, StageRow, Tier, apply_input_profile, plan_parallelism,
 };
 use pipejoin_ops::{CommandRegistry, build_pipeline};
-use pipejoin_runtime::probe_input;
+use pipejoin_runtime::probe_input_for_plan;
+
+/// Pipeline plan plus profile and parallel decisions shared by explain and execution.
+pub(crate) struct PlannedPipeline {
+    pub(crate) ir: PipelineIr,
+    pub(crate) profile: InputProfile,
+    pub(crate) parallel: ParallelPlan,
+}
 
 fn tier_label(tier: Tier) -> &'static str {
     match tier {
@@ -54,6 +62,11 @@ fn render_whole_fallback(pipeline: &str, detail: Option<&str>) -> String {
         }
         None => out.push_str("Whole-pipeline fallback\n"),
     }
+    let _ = writeln!(
+        out,
+        "Parallel: serial (reason={})",
+        SerialReason::FallbackPresent.label()
+    );
     out
 }
 
@@ -93,12 +106,47 @@ fn render_summary(out: &mut String, ir: &PipelineIr) {
     );
 }
 
+fn prefix_label(plan: &ParallelPlan) -> String {
+    match plan.prefix {
+        Some(range) => format!("stages {}-{}", range.start, range.end),
+        None => "none".to_owned(),
+    }
+}
+
+fn sort_label(plan: &ParallelPlan) -> String {
+    if plan.parallel_sort.is_empty() {
+        return "none".to_owned();
+    }
+    let indices: Vec<String> = plan.parallel_sort.iter().map(usize::to_string).collect();
+    format!("stages {}", indices.join(","))
+}
+
+/// Render the `Parallel:` explain line for a plan.
+pub(crate) fn parallel_line(plan: &ParallelPlan) -> String {
+    match plan.serial_reason {
+        Some(reason) => format!("Parallel: serial (reason={})", reason.label()),
+        None => format!(
+            "Parallel: enabled (jobs={}, prefix={}, parallel_sort={}, thresholds=prefix>={},sort>={})",
+            plan.jobs,
+            prefix_label(plan),
+            sort_label(plan),
+            plan.thresholds.prefix_min_bytes,
+            plan.thresholds.sort_min_bytes
+        ),
+    }
+}
+
 /// Render the stable `--explain` output for a planned pipeline.
 ///
 /// `whole_detail` supplies an optional label suffix for whole-pipeline fallback
 /// (for example `"non-C locale"`), overriding any detail stored in the IR.
 #[must_use]
-pub fn render_explain(pipeline: &str, ir: &PipelineIr, whole_detail: Option<&str>) -> String {
+pub fn render_explain(
+    pipeline: &str,
+    ir: &PipelineIr,
+    whole_detail: Option<&str>,
+    parallel: &ParallelPlan,
+) -> String {
     if let Some(whole) = &ir.whole_fallback {
         let detail = whole_detail.or(whole.detail.as_deref());
         return render_whole_fallback(pipeline, detail);
@@ -109,6 +157,8 @@ pub fn render_explain(pipeline: &str, ir: &PipelineIr, whole_detail: Option<&str
         out.push('\n');
     }
     render_summary(&mut out, ir);
+    out.push_str(&parallel_line(parallel));
+    out.push('\n');
     out
 }
 
@@ -119,31 +169,43 @@ fn items_need_nul_scan(ir: &PipelineIr) -> bool {
     })
 }
 
-fn lower_and_plan(pipeline: &str, ir: PipelineIr) -> PipelineIr {
-    if ir.is_whole_fallback() {
-        return ir;
-    }
-    let profile = probe_input(&ir.source, items_need_nul_scan(&ir));
-    let lowered = apply_input_profile(ir, &profile);
-    match PassManager::new().run(lowered) {
-        Ok(planned) => planned,
-        Err(_) => PipelineIr::whole_fallback(pipeline, None),
-    }
-}
-
-/// Plan a pipeline for `--explain` without executing it.
-#[must_use]
-pub(crate) fn plan_explain(pipeline: &str) -> PipelineIr {
+/// Plan a pipeline, probe its input profile, apply passes, and compute parallelism.
+pub(crate) fn plan_pipeline(pipeline: &str, jobs: usize) -> PlannedPipeline {
+    let thresholds = ParallelThresholds::default();
     let registry = CommandRegistry::new();
     let ir = build_pipeline(pipeline, &registry);
-    lower_and_plan(pipeline, ir)
+    if ir.is_whole_fallback() {
+        let profile = InputProfile::Streamed;
+        let parallel = plan_parallelism(&ir, &profile, jobs, &thresholds);
+        return PlannedPipeline {
+            ir,
+            profile,
+            parallel,
+        };
+    }
+    let profile = probe_input_for_plan(
+        &ir.source,
+        items_need_nul_scan(&ir),
+        thresholds.prefix_min_bytes,
+    );
+    let lowered = apply_input_profile(ir, &profile);
+    let ir = match PassManager::new().run(lowered) {
+        Ok(planned) => planned,
+        Err(_) => PipelineIr::whole_fallback(pipeline, None),
+    };
+    let parallel = plan_parallelism(&ir, &profile, jobs, &thresholds);
+    PlannedPipeline {
+        ir,
+        profile,
+        parallel,
+    }
 }
 
 /// Produce `--explain` output for a pipeline using the live input probe.
 #[must_use]
-pub(crate) fn explain_pipeline(pipeline: &str) -> String {
-    let ir = plan_explain(pipeline);
-    render_explain(pipeline, &ir, None)
+pub(crate) fn explain_pipeline(pipeline: &str, jobs: usize) -> String {
+    let planned = plan_pipeline(pipeline, jobs);
+    render_explain(pipeline, &planned.ir, None, &planned.parallel)
 }
 
 #[cfg(test)]
@@ -158,5 +220,29 @@ mod tests {
         assert_eq!(status_label(RowStatus::Opaque), "opaque");
         assert_eq!(status_label(RowStatus::Source), "source");
         assert_eq!(status_label(RowStatus::Removed), "removed");
+    }
+
+    #[test]
+    fn parallel_line_formats_enabled_and_serial() {
+        let thresholds = ParallelThresholds::default();
+        let enabled = ParallelPlan {
+            jobs: 4,
+            thresholds,
+            prefix: Some(pipejoin_ir::StageRange { start: 2, end: 3 }),
+            parallel_sort: vec![4, 6],
+            serial_reason: None,
+        };
+        assert_eq!(
+            parallel_line(&enabled),
+            "Parallel: enabled (jobs=4, prefix=stages 2-3, parallel_sort=stages 4,6, thresholds=prefix>=8388608,sort>=8388608)"
+        );
+        let serial = ParallelPlan {
+            jobs: 1,
+            thresholds,
+            prefix: None,
+            parallel_sort: Vec::new(),
+            serial_reason: Some(SerialReason::JobsOne),
+        };
+        assert_eq!(parallel_line(&serial), "Parallel: serial (reason=jobs=1)");
     }
 }
