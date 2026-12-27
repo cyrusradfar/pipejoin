@@ -53,6 +53,7 @@ dependencies = [
 name = "pipejoin-ops"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "pipejoin-ir",
  "pipejoin-syntax",
  "thiserror",
@@ -62,6 +63,7 @@ dependencies = [
 name = "pipejoin-runtime"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "memchr",
  "memmap2",
  "pipejoin-ir",

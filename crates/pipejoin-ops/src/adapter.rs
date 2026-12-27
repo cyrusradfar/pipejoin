@@ -37,6 +37,7 @@ impl CommandRegistry {
             adapters: BTreeMap::new(),
         };
         registry.register(Box::new(crate::cat::CatAdapter));
+        registry.register(Box::new(crate::grep::GrepAdapter));
         registry
     }
 

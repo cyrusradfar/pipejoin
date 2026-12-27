@@ -13,4 +13,6 @@ pub use input::{
 pub use output::OutputWriter;
 
 #[cfg(test)]
+mod op_tests;
+#[cfg(test)]
 mod tests;

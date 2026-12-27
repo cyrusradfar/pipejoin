@@ -10,6 +10,7 @@ description = "Command adapters and Tier 1 streaming operators for Pipejoin"
 [dependencies]
 pipejoin-ir = { path = "../pipejoin-ir" }
 pipejoin-syntax = { path = "../pipejoin-syntax" }
+memchr.workspace = true
 thiserror.workspace = true
 
 [lints]

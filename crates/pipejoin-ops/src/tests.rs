@@ -61,7 +61,7 @@ fn exact_command_matching_and_cat_flags() {
         registry.parse(&words(&["cat", "-n", "a"])),
         CommandParse::Unsupported
     );
-    assert_eq!(registry.names(), vec!["cat"]);
+    assert_eq!(registry.names(), vec!["cat", "grep"]);
 }
 
 #[test]
@@ -82,8 +82,10 @@ fn non_leading_cat_files_stay_opaque() {
     let registry = CommandRegistry::new();
     let ir = build_pipeline("grep x | cat a", &registry);
     assert_eq!(ir.source, Source::Stdin);
-    assert!(ir.rows.iter().all(|r| r.status == RowStatus::Opaque));
+    assert_eq!(ir.rows[0].status, RowStatus::Supported);
+    assert_eq!(ir.rows[1].status, RowStatus::Opaque);
     assert_eq!(ir.items.len(), 2);
+    assert!(matches!(ir.items[1], pipejoin_ir::PlanItem::Opaque(_)));
 }
 
 #[test]
