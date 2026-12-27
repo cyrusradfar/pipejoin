@@ -1,0 +1,208 @@
+//! Argument parsing for the `pj` command line.
+
+use std::ffi::{OsStr, OsString};
+
+/// Maximum worker count accepted by `--jobs`.
+pub const MAX_JOBS: u16 = 256;
+/// Default worker count cap.
+pub const DEFAULT_JOB_CAP: usize = 32;
+
+/// Parsed command-line action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliAction {
+    /// Run a pipeline.
+    Run {
+        /// Pipeline source string.
+        pipeline: String,
+        /// Explain only.
+        explain: bool,
+    },
+    /// Print help.
+    Help,
+    /// Print version.
+    Version,
+}
+
+/// Validated CLI options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliOptions {
+    /// Requested jobs (`None` means default policy).
+    pub jobs: Option<u16>,
+    /// Action to perform.
+    pub action: CliAction,
+}
+
+/// CLI usage error (exit code 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliError {
+    /// Missing pipeline argument.
+    MissingPipeline,
+    /// Unexpected extra argument.
+    ExtraArg,
+    /// Unknown option.
+    UnknownOption(String),
+    /// Invalid `--jobs` value.
+    InvalidJobs(String),
+    /// Pipeline is empty or whitespace only.
+    EmptyPipeline,
+    /// Pipeline is not valid UTF-8.
+    NonUtf8Pipeline,
+    /// Job count out of range.
+    JobsOutOfRange,
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingPipeline => write!(f, "missing pipeline argument"),
+            Self::ExtraArg => write!(f, "unexpected extra argument"),
+            Self::UnknownOption(opt) => write!(f, "unknown option: {opt}"),
+            Self::InvalidJobs(val) => write!(f, "invalid --jobs value: {val}"),
+            Self::EmptyPipeline => write!(f, "pipeline argument is empty"),
+            Self::NonUtf8Pipeline => write!(f, "pipeline argument is not valid UTF-8"),
+            Self::JobsOutOfRange => write!(f, "--jobs must be an integer in 1..={MAX_JOBS}"),
+        }
+    }
+}
+
+impl std::error::Error for CliError {}
+
+const HELP: &str = "Usage: pj [--jobs N] [--explain] [--] '<pipeline>'\n\
+Try 'pj --help'.\n";
+
+fn invalid_jobs_text(value: &str) -> String {
+    if value.is_empty() {
+        return "empty".to_owned();
+    }
+    value.chars().take(32).collect()
+}
+
+fn parse_jobs(value: &OsStr) -> Result<u16, CliError> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| CliError::InvalidJobs("non-UTF-8".into()))?;
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(CliError::InvalidJobs(invalid_jobs_text(text)));
+    }
+    let parsed: u64 = text
+        .parse()
+        .map_err(|_| CliError::InvalidJobs(invalid_jobs_text(text)))?;
+    if parsed == 0 || parsed > u64::from(MAX_JOBS) {
+        return Err(CliError::JobsOutOfRange);
+    }
+    u16::try_from(parsed).map_err(|_| CliError::JobsOutOfRange)
+}
+
+/// Parse an argument vector (excluding argv[0]).
+pub fn parse_args(args: &[OsString]) -> Result<CliOptions, CliError> {
+    let mut jobs = None;
+    let mut explain = false;
+    let mut pipeline: Option<OsString> = None;
+    let mut end_options = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        index += 1;
+        if !end_options && arg == "--" {
+            end_options = true;
+            continue;
+        }
+        let text = arg.to_str();
+        if !end_options && text == Some("--help") || text == Some("-h") {
+            return Ok(CliOptions {
+                jobs,
+                action: CliAction::Help,
+            });
+        }
+        if !end_options && (text == Some("--version") || text == Some("-V")) {
+            return Ok(CliOptions {
+                jobs,
+                action: CliAction::Version,
+            });
+        }
+        if !end_options && text == Some("--explain") {
+            explain = true;
+            continue;
+        }
+        if !end_options && text == Some("--jobs") {
+            let value = args
+                .get(index)
+                .ok_or_else(|| CliError::InvalidJobs("missing".into()))?;
+            index += 1;
+            jobs = Some(parse_jobs(value)?);
+            continue;
+        }
+        if !end_options && let Some(rest) = text.and_then(|t| t.strip_prefix("--jobs=")) {
+            jobs = Some(parse_jobs(OsString::from(rest).as_os_str())?);
+            continue;
+        }
+        if !end_options && text.is_some_and(|t| t.starts_with('-') && t != "-") {
+            return Err(CliError::UnknownOption(invalid_jobs_text(
+                text.unwrap_or_default(),
+            )));
+        }
+        if pipeline.is_some() {
+            return Err(CliError::ExtraArg);
+        }
+        pipeline = Some(arg.clone());
+    }
+    let Some(raw) = pipeline else {
+        return Err(CliError::MissingPipeline);
+    };
+    let Some(pipeline) = raw.to_str().map(str::to_owned) else {
+        return Err(CliError::NonUtf8Pipeline);
+    };
+    if pipeline.trim().is_empty() {
+        return Err(CliError::EmptyPipeline);
+    }
+    Ok(CliOptions {
+        jobs,
+        action: CliAction::Run { pipeline, explain },
+    })
+}
+
+/// Effective jobs for a validated CLI value.
+pub fn effective_jobs(option: Option<u16>) -> usize {
+    if let Some(explicit) = option {
+        return usize::from(explicit);
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(DEFAULT_JOB_CAP))
+}
+
+fn print_help() {
+    print!("{HELP}");
+}
+
+fn run_action(options: &CliOptions) -> i32 {
+    match options.action {
+        CliAction::Help => {
+            print!("{HELP}");
+            0
+        }
+        CliAction::Version => {
+            println!("pj {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        CliAction::Run {
+            pipeline: _,
+            explain: _,
+        } => {
+            // Pipeline planning and execution are wired by later tickets.
+            let _ = effective_jobs(options.jobs);
+            0
+        }
+    }
+}
+
+/// Parse arguments and return a process exit code.
+#[must_use]
+pub fn run(args: &[OsString]) -> i32 {
+    match parse_args(args) {
+        Ok(options) => run_action(&options),
+        Err(error) => {
+            eprintln!("pj: {error}");
+            let _ = print_help;
+            2
+        }
+    }
+}
