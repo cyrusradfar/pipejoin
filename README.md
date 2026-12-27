@@ -1,8 +1,44 @@
 # Pipejoin
 
-Pipejoin fuses a Unix pipeline into one zero-copy Rust process with byte-identical output, automatic data-parallel execution on large NUL-free files, and seamless OS-pipe fallback for unsupported commands.
+`pj` runs supported Unix pipelines as one fused, zero-copy Rust process. It targets data-heavy shell work: filtering logs, counting matches, projecting JSONL fields, sorting, grouping, and summing multi-megabyte files. Output bytes and exit codes match `/bin/sh -c` under `LC_ALL=C`. Unsupported work falls back to the host shell.
 
-`pj` is a single static binary. It has no compiler, linker, or LLVM install at build or run time. It uses Cranelift for its Tier 2 `awk` sum kernel and falls back to the host shell when a pipeline is unsupported or the locale is outside the C/POSIX envelope.
+## Results at a glance
+
+All rows are measured snapshots from committed records. Hosts, methods, and inputs differ, so the rows are never pooled. Speedups depend on host, pipeline, input size, and JIT cache state.
+
+| Pipeline | Host and input | Shell | `pj` | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| `cat access.log \| tr a-z A-Z \| grep ' 500 ' \| wc -l` | Apple M4 Max, 16 MiB launch fixture, default jobs | 500.63 ms | 6.45 ms | 77.65x |
+| `cat file \| awk '{s += $2} END {print s}'` | Apple M4 Max, 64 MiB OpenSSH slice, warm JIT cache, default jobs | 969.17 ms | 26.75 ms | 36.40x |
+| `cat file \| awk '{print $3}' \| sort \| uniq -c \| sort -nr \| head -n 10` | Apple M4 Max, 46.3 MiB Hadoop slice, default jobs | 821.25 ms | 35.12 ms | 22.94x |
+| `cat file \| grep -Fv 'ERROR' \| wc -l` | Apple M4 Max, 64 MiB BGL slice, default jobs | 334.46 ms | 20.19 ms | 16.71x |
+| `cat file \| awk '{s += $2} END {print s}'` | Linux Docker, 4 vCPU / 4 GiB, 16 MiB OpenSSH slice, warm JIT cache, default jobs | 23.85 ms | 6.77 ms | 3.48x |
+| `cat file \| grep -Fv 'ERROR' \| wc -l` | Linux Docker, 4 vCPU / 4 GiB, 16 MiB BGL slice, default jobs | 12.19 ms | 4.53 ms | 2.67x |
+| `cat file \| jq -r '.commit.collection' \| sort \| uniq -c \| sort -nr \| head -n 10` | Linux Docker, 4 vCPU / 4 GiB, 64 MiB Bluesky JSONL slice, serial `jq`, default jobs | 567.70 ms | 374.80 ms | 1.51x |
+
+Values are rounded. Launch fixture speedups are shell median divided by `pj` median; suite speedups are median paired shell/`pj` ratios from the report.
+
+The committed corpus suite checked 44 headline cells per `pj` mode (9 pipelines across 4 input sizes, plus `analysis-sum` at 4 sizes in cold and warm JIT cache modes) on two hosts. On Linux Docker, 114 of 132 `pj` headline rows were faster than `/bin/sh -c`, 17 were slower, and 1 was inconclusive. On macOS local, 129 were faster and 3 were slower. The [benchmark report](docs/reports/benchmark-suite.md) lists every row with its 95% CI, CPU ratio, regression, and raw sample. The [benchmark runbook](benchmarks/README.md) documents the Docker lane, pinned corpora, and data provenance.
+
+`pj` is one static binary for macOS and Linux on arm64 and x86_64. It requires no `gcc`, `clang`, LLVM, or FTLC install at build, install, or run time (`cargo install` still needs Rust). Cranelift compiles Tier 2 `awk` sum kernels in-process and caches them under `~/.cache/pipejoin/` or `PIPEJOIN_CACHE_DIR`.
+
+## Why Pipejoin
+
+The wins come from removing process launch and pipe copies from pipelines that already have a simple shape. `pj` runs supported stages in one process, passes bytes in memory, and on large regular NUL-free files splits chunk-safe prefix stages and `sort` across workers. `pj --explain` prints every fused stage, eliminated fork and OS-pipe copy, parallel plan, and fallback boundary.
+
+### Data and search work
+
+The target workloads are log search, line counts, JSONL projections, and sort/uniq/head aggregations over files large enough for process startup to matter. Supported shapes include literal `grep` and `grep -Fv`, `cut`, `awk` print-field and numeric sum, `jq -r` simple paths, `sort`, `uniq`, `wc -l`, `head`, `tail`, `tr`, and `sed -n` line ranges. On a fully supported pipeline with a single regular NUL-free input of 8 MiB or more, chunk-safe prefix stages and `sort` run in parallel across worker threads. Smaller, streamed, binary, multiple-file, and fallback inputs stay serial. If those pipelines are part of your daily work, `pj` removes the per-stage process cost without changing the pipeline text. [Supported pipelines](#supported-pipelines-v01) lists every form and fallback condition.
+
+### Agents and subagents
+
+Point the agent shell runner at `pj-sh` or `pj-bash` with `export SHELL=/full/path/to/pj-sh` and `export LC_ALL=C`. Calls shaped like `$SHELL -c '<pipeline>'` use `pj` only when every stage is statically supported. Every other call, flag, locale, or input profile runs the real `/bin/sh` or `/bin/bash` with the original arguments. The 7-stage demo pipeline below runs as 1 process instead of 7; `--explain` reports 6 forks eliminated and 6 OS-pipe copies eliminated.
+
+### Interactive shells
+
+Hooks for zsh 5.x, bash 4.0 or newer, and fish route eligible lines through `pj` while preserving aliases, functions, builtins, keywords, and pipefail semantics. macOS `/bin/bash` 3.2 has no interactive hook; use a newer bash, the wrappers, or explicit `pj`. Hooks and installers never edit rc files.
+
+Pipejoin does not speed up arbitrary shell syntax, regex `grep`, `sed` substitutions, complex `jq` filters, or other `awk` programs; those go to the host shell or host tools. Small, streamed, binary, and multiple-file inputs run serial or fall back. In the pinned 20-trajectory SWE-bench coding-agent snapshot, 0 of 722 commands were statically eligible. Read the [benchmark report](docs/reports/benchmark-suite.md) before treating `pj` as a general coding-agent speedup.
 
 ## 60-second demo
 
@@ -137,7 +173,7 @@ export SHELL=/full/path/to/pj-sh
 - `pj shell-eligible [--] '<pipeline>'` uses static lexing and adapters only. It exits 0 and prints one stage command name per line only for a simple pipeline (not whole fallback) with at least two stages, every stage statically supported, and zero statically opaque stages. Otherwise it exits 1 with no stdout. Usage errors exit 2. It never probes input, reads files, spawns processes or workers, compiles JIT code, touches the cache, or executes stages.
 - Statically supported includes plain `grep`, `awk` print-field, `awk` sum, and `jq -r`; input-profile lowering may still fall back at runtime.
 - Aliases, functions, builtins, keywords, and pipefail stay authoritative in interactive shells.
-- MacOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`. Absolute `/bin/sh` calls, multi-command scripts, and interactive shells are not intercepted. Hooks never edit rc files.
+- macOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`. Absolute `/bin/sh` calls, multi-command scripts, and interactive shells are not intercepted. Hooks never edit rc files.
 - `PJ_DISABLE` non-empty disables hook/wrapper routing. Explicit `pj` still runs.
 
 ## Supported pipelines (v0.1)
@@ -147,10 +183,10 @@ The host-native reference is the target. On macOS this is BSD/coreutils-compatib
 | Stage | Supported form | Tier | Falls back when |
 | --- | --- | --- | --- |
 | `cat` | `cat [FILE...]` as first stage; bare `cat` as identity anywhere | 1 | flags, file args outside first stage |
-| `grep` | `grep [-aFv] PATTERN` (stdin; combined flags allowed; `-a` raw bytes; `-F` fixed; `-v` invert) | 1 | BRE metacharacters without `-F`, other flags, file args; plain `grep` without NUL-free proof → host fallback |
+| `grep` | `grep [-aFv] PATTERN` (stdin; combined flags allowed; `-a` raw bytes; `-F` fixed; `-v` invert) | 1 | BRE metacharacters without `-F`, other flags, file args; plain `grep` without NUL-free proof goes to host fallback |
 | `cut` | `cut [-d C] -f LIST` (single-byte delimiter, default tab; `LIST` = `N`, `N-M`, comma list) | 1 | other flags, multi-byte delimiter, `-s`, `-c`, file args |
-| `awk` (project) | `awk '{print $N[, $M...]}'` (`N >= 1`, default whitespace fields) | 1 | `$0`, `-F`, variables, expressions, other programs; no NUL-free proof → host fallback |
-| `awk` (sum) | `awk '{VAR += $N} END {print VAR}'` (`VAR` identifier, `N >= 1`, no flags) | 2 | any other program; no NUL-free proof → host awk fallback; JIT unavailable → OS-pipe fallback |
+| `awk` (project) | `awk '{print $N[, $M...]}'` (`N >= 1`, default whitespace fields) | 1 | `$0`, `-F`, variables, expressions, other programs; no NUL-free proof goes to host fallback |
+| `awk` (sum) | `awk '{VAR += $N} END {print VAR}'` (`VAR` identifier, `N >= 1`, no flags) | 2 | any other program; no NUL-free proof goes to host awk fallback; JIT unavailable goes to OS-pipe fallback |
 | `jq` | `jq -r '.name'` or `jq -r '.a.b'` simple identifier path | 1 | other flags, filters, pipes, literals, indexing, functions |
 | `sort` | `sort [-nru]` (combined flags allowed; in-memory) | 1 | `-k`, `-t`, files, other flags |
 | `uniq` | `uniq` or `uniq -c` (stdin) | 1 | other flags, file args |
@@ -159,7 +195,7 @@ The host-native reference is the target. On macOS this is BSD/coreutils-compatib
 | `tail` | `tail`, `tail -n N`, `tail -nN` (positive N, default 10; stdin) | 1 | non-positive N, negative/`+N`, `-c`, files, other flags |
 | `tr` | `tr SET1 SET2`, `tr -d SET1`, `tr -s SET1` (literal bytes, escapes, ranges) | 1 | classes, `[c*]` repeats, `-c`/`-C`/`-t`, combined `-ds`, other flags |
 | `sed` | `sed -n 'Np'` or `sed -n 'N,Mp'` (stdin; 1-based inclusive line range, `1 <= N <= M`) | 1 | `N > M`, substitution, regex, `$`, file args, other flags |
-| anything else | — | fallback | run through OS pipes (`/bin/sh -c` or host shell in hybrid) |
+| anything else | n/a | fallback | run through OS pipes (`/bin/sh -c` or host shell in hybrid) |
 
 Literal-safe `grep` pattern rule without `-F`: the pattern is fused as a literal only when it contains none of `. [ \ * ^ $` and does not start with `-`. All other patterns go to host `grep` for regex semantics.
 
@@ -217,7 +253,11 @@ PJ_DISABLE=1 pj-sh -c "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
 
 ## Benchmarks
 
-Measured on 2026-12-26 on Apple M4 Max, macOS Darwin 25.6.0 arm64, 16 logical cores, effective jobs 16, 5 runs per median, release build. Fixtures are deterministic and gitignored under `target/fixtures/`: `access.log` 16,777,257 B, `events.jsonl` 12,582,978 B, `cold.log` 1,048,576 B (1 MiB). Timings include process startup and input-profile probing/NUL scanning. Every timed run checks stdout bytes and exit status against `/bin/sh -c` under `LC_ALL=C`.
+Two records are committed: the launch fixture benchmark below (`just bench`) and the pinned-corpus agent benchmark suite. Both compare against live `/bin/sh -c` under `LC_ALL=C` and check stdout bytes and exit status on every timed run.
+
+### Launch fixture benchmark
+
+Measured on 2026-12-26 on Apple M4 Max, macOS Darwin 25.6.0 arm64, 16 logical cores, effective jobs 16, 5 runs per median, release build. Fixtures are deterministic and gitignored under `target/fixtures/`: `access.log` 16,777,257 B, `events.jsonl` 12,582,978 B, `cold.log` 1,048,576 B (1 MiB). Timings include process startup and input-profile probing/NUL scanning.
 
 | Pipeline | shell ms | serial ms (`--jobs 1`) | parallel ms (default) | shell speedup | parallel scaling | Plan |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -235,15 +275,38 @@ Notes:
 - Parallel sort scaling on the 16 MiB `sort-unique-count` sample was below 1.0 due to sort/merge overhead; the table reports it honestly.
 - The 1 MiB cold-start check measures serial startup below the 8 MiB parallel threshold.
 - Full measurement record and methodology: [`docs/benchmarks.md`](docs/benchmarks.md).
-- Agent benchmark suite (pinned corpora, search/analysis/fallback cases, Linux Docker lane, report): see [`benchmarks/README.md`](benchmarks/README.md).
-- Generated benchmark-suite snapshot: [`docs/reports/benchmark-suite.md`](docs/reports/benchmark-suite.md) with raw results under [`benchmarks/results/`](benchmarks/results/) and chart-ready export [`manifest.json`](benchmarks/exports/export-218940442df1/manifest.json), [`DATA_DICTIONARY.md`](benchmarks/exports/export-218940442df1/DATA_DICTIONARY.md), and [`charts.json`](benchmarks/exports/export-218940442df1/charts.json).
+
+### Pinned-corpus benchmark suite
+
+The agent benchmark suite measures pinned external corpora (Loghub Hadoop/OpenSSH/BGL, OPUS OpenSubtitles, JSONBench Bluesky) with 7 timed rounds, 2 warmups, paired ratios, and 95% bootstrap CIs. The committed 2026-12-27 snapshot has two hosts, never pooled:
+
+| Host | Run | Role | Headline `pj` rows | Faster | Regression | Inconclusive |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux aarch64 Docker (4 vCPU / 4 GiB, Ubuntu 24.04 snapshot) | `docker-20261227T092411Z` | primary | 132 | 114 | 17 | 1 |
+| Darwin arm64 local (Apple M4 Max, 16 cores) | `local-20261227t092528` | secondary | 132 | 129 | 3 | 0 |
+
+The Linux Docker run is primary because it pins the OS snapshot, package versions, GNU tools, 4 vCPU, 4 GiB memory, network isolation, and container-local inputs. The macOS run is a secondary host and produces larger ratios: BSD tools and per-process startup are slower than the Linux GNU baseline.
+
+The report lists regressions under "Where pj does not help". The main clusters are rare literal `grep` on subtitles (`search-text-rare`, 0.48x to 0.81x on Docker), serial `search-log-topk` and `analysis-distinct` (0.74x to 0.79x on Docker), cold Tier 2 `analysis-sum` at 16 KiB, and `search-log-count` serial on the 64 MiB slice (0.90x).
+
+The report also gives a modeled coding-agent lane. Measured per 1,000 eligible calls, `pj_serial` saves a median 0.52 s wall and 2.48 s CPU; `pj_j4` saves 0.94 s wall and 2.46 s CPU. The pinned 20-trajectory SWE-bench snapshot had 0 statically eligible commands (0/722), so the live A/B stop rule is stop and modeled 1,000-task savings are negative. No token or LLM cost savings are claimed.
+
+Links and reproduction:
+
+- Full report with per-host tables, CIs, fallback and self-test views, workload provenance, and methodology: [`docs/reports/benchmark-suite.md`](docs/reports/benchmark-suite.md).
+- Raw runs and aggregates: [`benchmarks/results/`](benchmarks/results/) (`docker-20261227T092411Z`, `local-20261227t092528`, `census-2026-12-27`, `replay-2026-12-27`, `calc-2026-12-27`).
+- Chart-ready export: [`manifest.json`](benchmarks/exports/export-218940442df1/manifest.json), [`DATA_DICTIONARY.md`](benchmarks/exports/export-218940442df1/DATA_DICTIONARY.md), [`charts.json`](benchmarks/exports/export-218940442df1/charts.json).
+- Runbook, Docker lane, and corpus licenses: [`benchmarks/README.md`](benchmarks/README.md).
 
 Reproduce:
 
 ```sh
-just bench                    # release build + full benchmark table
+just bench                    # release build + launch fixture benchmark table
 just demo                     # explain, activation commands, demo pipeline, wrapper smoke, measured speedups
 ./scripts/bench.sh --smoke    # short fixture/parity smoke used in CI
+just bench-suite-smoke        # offline benchmark-suite smoke
+just bench-suite-report --check
+just bench-suite-export --check
 ```
 
 ## Parity validation
@@ -283,7 +346,7 @@ The workspace has six crates:
 | `pipejoin-runtime` | Buffers, mmap/stream input, line scanner, fused engine, parallel prefix/sort, hybrid OS-pipe orchestrator, Tier 2 `awk` sum operator |
 | `pipejoin-cli` | Thin `pj` CLI: argument parsing, locale gate, planning, `pj init`, `shell-eligible`, `pj-sh`/`pj-bash` wrapper dispatch |
 
-Core rules: side effects stay at the runtime boundary; IR and passes are pure; unsupported input falls back seamlessly; operators share traits; a new command is an adapter plus an operator or lowering path, not a core-loop edit.
+Core rules: side effects stay at the runtime boundary; IR and passes are pure; unsupported input falls back to the host shell; operators share traits; a new command is an adapter plus an operator or lowering path, not a core-loop edit.
 
 ## Contributing
 
@@ -299,7 +362,7 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 - Parallel execution applies only to fully supported pipelines with a single regular NUL-free input of at least 8 MiB. Small, streamed, binary, multiple-file, and fallback inputs run serial.
 - `jq -r` streams stay serial. `sort` is in-memory for v0.1; external sort is a roadmap item.
 - Tier 2 v0.1 has one `awk` numeric-sum form with a running `f64` accumulator; more Tier 2 expressions are roadmap items. On Linux, Tier 2 `awk` formatting targets GNU awk; hosts whose `awk` is mawk may differ for extreme integral values and inf/nan.
-- Interactive hooks support zsh 5.x, bash >= 4.0, and fish. MacOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`; absolute `/bin/sh` invocations and multi-command scripts are not intercepted. Hooks and installers never edit rc files.
+- Interactive hooks support zsh 5.x, bash >= 4.0, and fish. macOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`; absolute `/bin/sh` invocations and multi-command scripts are not intercepted. Hooks and installers never edit rc files.
 - The in-repo Homebrew formula, cargo install from git, and v0.1.0 release artifacts are verified at launch. crates.io publication is post-MVP.
 
 ## License

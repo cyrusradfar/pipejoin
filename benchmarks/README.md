@@ -4,6 +4,25 @@ Tooling, manifests, and runbooks for the Pipejoin agent benchmark suite. The
 design is [`docs/design/benchmark-suite.md`](../docs/design/benchmark-suite.md)
 and the tickets are [`docs/tickets/benchmark-suite.md`](../docs/tickets/benchmark-suite.md).
 
+## Results at a glance
+
+The committed snapshot from 2026-12-27 is summarized in
+[`docs/reports/benchmark-suite.md`](../docs/reports/benchmark-suite.md) and
+exported under `benchmarks/exports/export-218940442df1/`.
+
+- Linux Docker primary (4 vCPU, 4 GiB, Ubuntu 24.04 snapshot, pinned GNU
+  tools): 114 of 132 `pj` headline rows faster, 17 regression, 1 inconclusive;
+  top speedup 3.48x (`analysis-sum`, 16 MiB, warm JIT cache, default jobs).
+- macOS local secondary (Apple M4 Max, 16 logical cores): 129 of 132 `pj`
+  headline rows faster, 3 regression; top speedup 36.40x (`analysis-sum`,
+  64 MiB, warm JIT cache, default jobs).
+- Coding-agent lane: 0 statically eligible commands of 722 in the pinned
+  20-trajectory SWE-bench snapshot; live A/B stop rule is stop and modeled
+  1,000-task savings are negative.
+
+Raw runs, census/replay/calc aggregates, and report/export drift checks are
+described under [Committed snapshot and chart guide](#committed-snapshot-and-chart-guide).
+
 ## Corpora and licenses
 
 Pinned sources live in [`benchmarks/corpora.tsv`](corpora.tsv). Each row pins
