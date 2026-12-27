@@ -111,3 +111,29 @@ fn whole_fallback_preserves_raw_pipeline() {
         Some("cat a && grep b")
     );
 }
+
+#[test]
+fn bare_cat_identity_removed_by_pass() {
+    let registry = CommandRegistry::new();
+    let raw = build_pipeline("cat", &registry);
+    assert_eq!(raw.source, Source::Stdin);
+    assert_eq!(raw.rows.len(), 1);
+    let planned = pipejoin_ir::PassManager::new().run(raw).expect("passes");
+    assert!(planned.items.is_empty());
+    assert_eq!(planned.rows[0].status, RowStatus::Removed);
+}
+
+#[test]
+fn leading_cat_files_and_nonleading_fallback() {
+    let registry = CommandRegistry::new();
+    let leading = build_pipeline("cat f1 f2", &registry);
+    assert_eq!(
+        leading.source,
+        Source::Files(vec![PathBuf::from("f1"), PathBuf::from("f2")])
+    );
+    assert!(leading.items.is_empty());
+    let nonleading = build_pipeline("cat", &registry);
+    assert!(nonleading.items.len() == 1);
+    let raw_flag = build_pipeline("cat -n f1", &registry);
+    assert!(raw_flag.rows[0].status == RowStatus::Opaque);
+}

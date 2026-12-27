@@ -620,3 +620,92 @@ mod engine_tests {
         sink.finish().expect("finish")
     }
 }
+
+mod cat_tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use pipejoin_ir::Source;
+    use pipejoin_ops::{Emit, Flow, Operator, OperatorError, Record};
+
+    use crate::engine::{FusedChain, execute_chain};
+    use crate::input::{Input, ScanFlow};
+    use crate::output::OutputWriter;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pj-cat-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mk dir");
+        dir
+    }
+
+    fn read_all_files(files: Vec<PathBuf>, chunk: usize) -> (Vec<u8>, i32) {
+        let mut input = Input::open(&Source::Files(files)).expect("open");
+        let mut out = Vec::new();
+        input
+            .scan(chunk, |record| {
+                out.extend_from_slice(record.bytes);
+                if record.terminated {
+                    out.push(b'\n');
+                }
+                Ok(ScanFlow::Continue)
+            })
+            .expect("scan");
+        (out, input.source_status())
+    }
+
+    #[test]
+    fn cat_concatenates_multiple_files_exact_bytes() {
+        let dir = temp_dir("multi");
+        let a = dir.join("a");
+        let b = dir.join("b");
+        std::fs::write(&a, b"one\n").expect("write");
+        std::fs::write(&b, b"\0two").expect("write");
+        let (out, status) = read_all_files(vec![a, b], 2);
+        assert_eq!(out, b"one\n\0two");
+        assert_eq!(status, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct CountAgg {
+        count: Arc<AtomicUsize>,
+    }
+
+    impl Operator for CountAgg {
+        fn push(
+            &mut self,
+            _record: Record<'_>,
+            _out: &mut dyn Emit,
+        ) -> Result<Flow, OperatorError> {
+            self.count.fetch_add(1, Ordering::SeqCst);
+            Ok(Flow::Continue)
+        }
+
+        fn finish(&mut self, out: &mut dyn Emit) -> Result<(), OperatorError> {
+            let text = self.count.load(Ordering::SeqCst).to_string();
+            out.emit(Record {
+                bytes: text.as_bytes(),
+                terminated: true,
+            })
+        }
+    }
+
+    #[test]
+    fn missing_cat_file_continues_to_valid_and_downstream_overrides_status() {
+        let dir = temp_dir("missing");
+        let missing = dir.join("missing");
+        let valid = dir.join("valid");
+        std::fs::write(&valid, b"x\ny\n").expect("write");
+        let mut input = Input::open(&Source::Files(vec![missing, valid])).expect("open");
+        let count = Arc::new(AtomicUsize::new(0));
+        let mut chain = FusedChain::new(vec![Box::new(CountAgg {
+            count: Arc::clone(&count),
+        })]);
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 8);
+        let outcome = execute_chain(&mut input, &mut chain, &mut sink).expect("execute");
+        assert_eq!(sink.finish().expect("finish"), b"2\n");
+        assert_eq!(outcome.source_status, 1);
+        assert_eq!(outcome.exit_status(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
