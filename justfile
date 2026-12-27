@@ -13,10 +13,10 @@ clippy:
     cargo clippy --workspace --all-targets -- -D warnings
 
 test:
-    cargo test --workspace
+    cargo test --workspace --all-targets
 
 test-one pattern:
-    cargo test --workspace "{{pattern}}"
+    cargo test --workspace --all-targets "{{pattern}}"
 
 build:
     cargo build --workspace

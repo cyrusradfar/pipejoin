@@ -1,18 +1,18 @@
 //! Deterministic fixture generator, benchmark runner, and parity checker for Pipejoin.
 //! Compiled by scripts/bench.sh with rustc (std only; no external crates).
 
-use std::cmp::Ordering;
+#[path = "../benchmarks/common.rs"]
+mod common;
+
 use std::env;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const SEED: u64 = 0x504A_4245_4E43_4831;
 const DEFAULT_RUNS: usize = 5;
-const EFFECTIVE_JOB_CAP: usize = 32;
 
 const FULL_ACCESS_BYTES: usize = 16 * 1024 * 1024;
 const FULL_EVENTS_BYTES: usize = 12 * 1024 * 1024;
@@ -229,51 +229,13 @@ fn generate_fixtures(root: &Path, smoke: bool) -> Result<(Fixtures, FixtureSizes
 }
 
 fn clean_command(program: &Path, cache_dir: &Path) -> Command {
-    let mut command = Command::new(program);
-    for key in [
-        "LC_ALL",
-        "LC_CTYPE",
-        "LC_COLLATE",
-        "LC_NUMERIC",
-        "LANG",
-        "PJ_DISABLE",
-        "PIPEJOIN_JIT_FORCE_FAIL",
-    ] {
-        command.env_remove(key);
-    }
-    command.env("LC_ALL", "C");
+    let mut command = common::sanitized_command(program);
     command.env("PIPEJOIN_CACHE_DIR", cache_dir);
     command
 }
 
 fn exit_code(output: &Output) -> i32 {
-    output
-        .status
-        .code()
-        .or_else(|| output.status.signal().map(|signal| 128 + signal))
-        .unwrap_or(1)
-}
-
-fn escape_bytes(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    let take = bytes.len().min(96);
-    for &byte in &bytes[..take] {
-        match byte {
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            b'\\' => out.push_str("\\\\"),
-            0x20..=0x7e => out.push(char::from(byte)),
-            other => {
-                let _ = write!(out, "\\x{other:02x}");
-            }
-        }
-    }
-    if bytes.len() > take {
-        out.push_str("...");
-    }
-    out
+    common::exit_code(output.status)
 }
 
 fn check_parity(name: &str, mode: &str, reference: &Output, candidate: &Output) -> Result<(), String> {
@@ -284,8 +246,8 @@ fn check_parity(name: &str, mode: &str, reference: &Output, candidate: &Output) 
     }
     Err(format!(
         "parity mismatch for {name} ({mode}): shell_status={ref_status} candidate_status={cand_status} shell_stdout=\"{}\" candidate_stdout=\"{}\"",
-        escape_bytes(&reference.stdout),
-        escape_bytes(&candidate.stdout)
+        common::escape_bytes(&reference.stdout),
+        common::escape_bytes(&candidate.stdout)
     ))
 }
 
@@ -344,19 +306,6 @@ fn explain_parallel_line(config: &Config, pipeline: &str, cache_dir: &Path) -> R
         .find(|line| line.starts_with("Parallel:"))
         .unwrap_or("Parallel: (missing)")
         .to_owned())
-}
-
-fn median_ms(mut samples: Vec<f64>) -> f64 {
-    samples.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-    let count = samples.len();
-    if count == 0 {
-        return 0.0;
-    }
-    if count % 2 == 1 {
-        samples[count / 2]
-    } else {
-        (samples[count / 2 - 1] + samples[count / 2]) / 2.0
-    }
 }
 
 struct Pipeline {
@@ -466,9 +415,9 @@ fn measure_pipeline(
         check_parity(spec.name, "pj default jobs", &reference, &output)?;
         parallel_samples.push(duration.as_secs_f64() * 1000.0);
     }
-    let shell_ms = median_ms(shell_samples);
-    let serial_ms = median_ms(serial_samples);
-    let parallel_ms = median_ms(parallel_samples);
+    let shell_ms = common::median(&shell_samples);
+    let serial_ms = common::median(&serial_samples);
+    let parallel_ms = common::median(&parallel_samples);
     if shell_ms <= 0.0 || serial_ms <= 0.0 {
         return Err(format!("invalid timing for {}", spec.name));
     }
@@ -487,43 +436,37 @@ fn measure_pipeline(
     })
 }
 
-fn host_cpu() -> String {
-    if cfg!(target_os = "macos") {
-        if let Ok(output) = Command::new("sysctl")
-            .args(["-n", "machdep.cpu.brand_string"])
-            .output()
-        {
-            let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            if !text.is_empty() {
-                return text;
-            }
-        }
+fn shared_helper_selfcheck() -> Result<(), String> {
+    if common::sha256_hex(b"abc")
+        != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    {
+        return Err("shared sha256 self-check failed".to_owned());
     }
-    if let Ok(text) = fs::read_to_string("/proc/cpuinfo") {
-        for line in text.lines() {
-            if let Some(rest) = line.strip_prefix("model name") {
-                if let Some(value) = rest.split(':').nth(1) {
-                    return value.trim().to_owned();
-                }
-            }
-        }
+    let mut hasher = common::Sha256::new();
+    hasher.update(b"abc");
+    if common::hex_bytes(&hasher.finalize()) != common::sha256_hex(b"abc")
+        || common::sha256_file(Path::new("/dev/null")).map_or(false, |digest| {
+            common::hex_bytes(&digest) != common::sha256_hex(b"")
+        })
+    {
+        return Err("shared incremental sha256 self-check failed".to_owned());
     }
-    env::consts::ARCH.to_owned()
-}
-
-fn host_os() -> String {
-    let output = Command::new("uname").args(["-srm"]).output();
-    output
-        .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| "unknown".to_owned())
-}
-
-fn effective_jobs() -> usize {
-    std::thread::available_parallelism()
-        .map(|count| count.get().min(EFFECTIVE_JOB_CAP))
-        .unwrap_or(1)
+    if !common::files_equal(Path::new("/dev/null"), Path::new("/dev/null"))? {
+        return Err("shared file comparison self-check failed".to_owned());
+    }
+    if common::sha256_file_hex(Path::new("/dev/null")).map_or(true, |hex| hex != common::sha256_hex(b""))
+    {
+        return Err("shared file sha256 self-check failed".to_owned());
+    }
+    let probe = [1.0, 2.0, 3.0, 4.0];
+    if (common::mean(&probe) - 2.5).abs() > f64::EPSILON
+        || (common::mad(&probe) - 1.0).abs() > f64::EPSILON
+        || common::min_max(&probe) != Some((1.0, 4.0))
+        || common::sorted(&[3.0, 1.0, 2.0]) != vec![1.0, 2.0, 3.0]
+    {
+        return Err("shared stats self-check failed".to_owned());
+    }
+    Ok(())
 }
 
 fn pj_version(pj: &Path) -> String {
@@ -556,10 +499,10 @@ fn run_smoke(config: &Config, fixtures: &Fixtures, cache_dir: &Path) -> Result<(
 fn run_bench(config: &Config, fixtures: &Fixtures) -> Result<(), String> {
     let cache_dir = config.root.join("target/fixtures/cache");
     fs::create_dir_all(&cache_dir).map_err(|error| format!("cache dir: {error}"))?;
-    let jobs = effective_jobs();
+    let jobs = common::effective_jobs();
     println!("== Pipejoin benchmark ==");
-    println!("os: {}", host_os());
-    println!("cpu: {}", host_cpu());
+    println!("os: {}", common::host_os());
+    println!("cpu: {}", common::host_cpu());
     println!("core_count: {}", jobs);
     println!("effective_jobs: {jobs}");
     println!("runs: {}", config.runs);
@@ -625,6 +568,7 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    shared_helper_selfcheck()?;
     let config = parse_config()?;
     let need_fixtures = match config.mode.as_str() {
         "fixtures" => true,
