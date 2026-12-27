@@ -236,6 +236,7 @@ Notes:
 - The 1 MiB cold-start check measures serial startup below the 8 MiB parallel threshold.
 - Full measurement record and methodology: [`docs/benchmarks.md`](docs/benchmarks.md).
 - Agent benchmark suite (pinned corpora, search/analysis/fallback cases, Linux Docker lane, report): see [`benchmarks/README.md`](benchmarks/README.md).
+- Generated benchmark-suite snapshot: [`docs/reports/benchmark-suite.md`](docs/reports/benchmark-suite.md) with raw results under [`benchmarks/results/`](benchmarks/results/) and chart-ready export [`manifest.json`](benchmarks/exports/export-218940442df1/manifest.json), [`DATA_DICTIONARY.md`](benchmarks/exports/export-218940442df1/DATA_DICTIONARY.md), and [`charts.json`](benchmarks/exports/export-218940442df1/charts.json).
 
 Reproduce:
 

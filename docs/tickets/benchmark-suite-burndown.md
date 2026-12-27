@@ -4,7 +4,7 @@
 **Design:** `docs/design/benchmark-suite.md`
 **Tickets:** `docs/tickets/benchmark-suite.md`
 **Total Story Points:** 51
-**Status:** IN PROGRESS — 18/19 tickets, 49/51 SP
+**Status:** COMPLETE — 19/19 tickets, 51/51 SP
 
 ## Story Point Breakdown
 
@@ -27,8 +27,8 @@
 | PJ-115 | Coding command-mix replay and modeled savings | 3 | PJ-106..PJ-109, PJ-114 | ✅ Done | ✅ | ✅ | 0567f3b | — |
 | PJ-116 | Savings calculator, sensitivity, report integration | 3 | PJ-112, PJ-115 | ✅ Done | ✅ | ✅ | 55c9a65 | — |
 | PJ-117 | Presentation dataset export, data dictionary, chart specs | 3 | PJ-112, PJ-114, PJ-115, PJ-116 | ✅ Done | ✅ | ✅ | a3569ec | — |
-| PJ-118 | Full runs and committed raw/presentation snapshot | 3 | PJ-101..PJ-117 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-119 | Report audit, AC verification, docs closeout, burndown | 2 | PJ-118 | ⬜ Planned | — | — | — | — |
+| PJ-118 | Full runs and committed raw/presentation snapshot | 3 | PJ-101..PJ-117 | ✅ Done | ✅ | ✅ | 1dacf76 | — |
+| PJ-119 | Report audit, AC verification, docs closeout, burndown | 2 | PJ-118 | ✅ Done | ✅ | ✅ | pending | — |
 | **TOTAL** | | **51 SP** | | | | | | |
 
 ## Milestones
@@ -60,4 +60,4 @@
 4. PJ-115 after PJ-106..PJ-109 + PJ-114; PJ-116 after PJ-112 + PJ-115; PJ-117 after PJ-112, PJ-114, PJ-115, PJ-116.
 5. PJ-118 → PJ-119 close the initiative.
 
-Next ticket: **PJ-101** after user approval (see design §9 Approvals).
+Next ticket: none — initiative complete (19/19 tickets, 51/51 SP).

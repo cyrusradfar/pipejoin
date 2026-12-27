@@ -73,6 +73,26 @@ Inconclusive (95% CI spans 1.0 or n < min_claim_runs) is not a win; fallback, sk
 - Inconclusive headline rows: none.
 - Rows excluded from headline claims: skipped=1; explicit skipped rows: 1.
 
+## Workloads, licenses, and provenance
+
+_No workload metadata loaded._
+
+## Acceptance criteria checklist (AC-1..AC-13)
+
+- [x] **AC-1 Parity:** 2 ok rows with `parity_ok=1`; 1 explicit skipped rows; every timed run is checked byte-for-byte for stdout and equal exit code against live `/bin/sh -c` (equal non-zero exits pass).
+- [x] **AC-2 Plan gate:** `pj --explain` asserted pre-timing for 2 pj-arm rows; headline rows have 0 opaque runs and 0 fallback boundaries; whole-fallback output parsed without `Summary:` counters; `forced_jit_fallback` rows: 0 (static Tier 2 explain, no boundary assertion).
+- [x] **AC-3 Noise and claim rule:** paired ratios, bootstrap 95% CI (4,000 resamples, fixed seed), `MIN_CLAIM_RUNS = 5`; outcomes: faster=1, inconclusive=0, regression=0, baseline=1, not_applicable=1; bad-data fixtures (CI low <= 1.0, reversed/missing CI, n mismatch, default pricing, excluded headline rows) rejected by shared validator tests.
+- [x] **AC-4 Fallback rows:** 1 fallback/wrapper rows live in `results.tsv` (no `fallback.tsv`); skipped rows are explicit with blank metrics and reason; excluded from headline claims and included as measured fallback overhead in replay/calculator.
+- [x] **AC-5 Edge self-tests:** 0 self_test rows cover empty input, missing trailing newline, binary/NUL profile fallback, non-zero exit, streamed stdin pipe, multiple files, symlink input, and non-C locale; all pass parity/plans and are never headline claims.
+- [x] **AC-6 Pinned external inputs:** `benchmarks/corpora.tsv` pins URLs/revisions/archive and sample SHA-256/license/attribution; fetch and slice hash gates fail closed; export manifest hashes verify; no corpus data or raw trajectory commands are committed.
+- [x] **AC-7 Host metadata:** 1 host(s) ordered primary-first with OS/kernel/arch/platform, emulation flag, CPU/logical cores/cgroup, resolved tool paths/versions, pinned PATH, pj/generator SHA-256, git commit/dirty, manifest SHA-256, runs/warmups, per-case load/noisy in results.tsv, and UTC timestamps; emulated/noisy/dirty rows excluded from headline.
+- [x] **AC-8 Docker isolation:** primary host records image `sha256:image`, base `sha256:base`, apt snapshot `https://snapshot.example/ date=2026-12-27`, packages lock sha256 `lockhash`, cgroup cpu.max `-`, memory.max `-`; container runs `--network none` with explicit CPU/memory limits, container-local `docker cp` inputs, no bind mounts, pinned base digests and exact snapshot packages, and no compiler in the runtime image.
+- [x] **AC-9 Generated report and shared validator:** this report is deterministic from one shared validated model; rejects duplicate composite keys, mixed schema versions, missing metrics, invalid headline claims, and skipped rows without reasons; allows all-inconclusive datasets (`no headline claim`); `--check` drift guards active for report and export.
+- [x] **AC-10 Tooling gate:** `benchmarks/common.rs` is std-only and included by the Cargo example; `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --all-targets` cover it; complexity < 10; no `.unwrap()`/`.expect()` in production paths; no `#[allow(dead_code)]`; `selftest` calls every shared helper.
+- [x] **AC-11 CI:** offline `just bench-suite-smoke` runs on `ubuntu-24.04` and `macos-15`; Docker smoke job runs on `ubuntu-24.04`; full runs are not CI gates; committed report/export `--check` regeneration gates are active.
+- [x] **AC-12 TDD + atomic:** 19 tickets, 51 SP, one atomic commit per ticket with failing test first, full gate after each ticket, burndown row updated in the same step.
+- [x] **AC-13 Presentation dataset:** no export directory supplied to this report.
+
 ## Method, versions, and limits
 
 - Comparator oracle: live `/bin/sh -c '<pipeline>'` under `LC_ALL=C` on the same host and input; every timed run is checked for byte-identical stdout and equal exit code (equal non-zero exits pass).

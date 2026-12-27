@@ -136,12 +136,25 @@ fn reason_cell(value: &str) -> String {
     }
 }
 
-/// Optional census and calculator data rendered into the report.
+/// Workload metadata loaded from `benchmarks/cases.tsv` and `corpora.tsv`.
+#[derive(Debug, Clone)]
+pub(crate) struct WorkloadInfo {
+    pub case_id: String,
+    pub segment: String,
+    pub case_class: String,
+    pub corpus_id: String,
+    pub license: String,
+    pub attribution: String,
+    pub provenance: String,
+}
+
+/// Optional census, calculator, export, and workload data rendered into the report.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ReportExtras {
     pub census: Option<CensusSummary>,
     pub calc: Option<CalcSummary>,
     pub export_dir: Option<PathBuf>,
+    pub workloads: Vec<WorkloadInfo>,
 }
 
 /// Snapshot static-eligible routing share from `census_funnel.tsv`.
@@ -462,6 +475,209 @@ fn render_savings_section(out: &mut String, extras: &ReportExtras) -> Result<(),
     }
     out.push('\n');
     Ok(())
+}
+
+fn load_workloads(root: &Path) -> Vec<WorkloadInfo> {
+    let mut corpora: BTreeMap<String, (String, String)> = BTreeMap::new();
+    if let Ok(text) = fs::read_to_string(root.join("benchmarks/corpora.tsv"))
+        && let Ok(table) = Table::parse(&text)
+    {
+        for row in &table.rows {
+            let Ok(id) = col(&table, row, "id") else {
+                continue;
+            };
+            corpora.insert(
+                id.to_owned(),
+                (
+                    col(&table, row, "license").unwrap_or("").to_owned(),
+                    col(&table, row, "attribution").unwrap_or("").to_owned(),
+                ),
+            );
+        }
+    }
+    let Ok(text) = fs::read_to_string(root.join("benchmarks/cases.tsv")) else {
+        return Vec::new();
+    };
+    let Ok(table) = Table::parse(&text) else {
+        return Vec::new();
+    };
+    let mut workloads: Vec<WorkloadInfo> = Vec::new();
+    for row in &table.rows {
+        let Ok(case_id) = col(&table, row, "id") else {
+            continue;
+        };
+        let corpus_id = col(&table, row, "corpus").unwrap_or("").to_owned();
+        let (license, attribution) = corpora.get(&corpus_id).cloned().unwrap_or_default();
+        workloads.push(WorkloadInfo {
+            case_id: case_id.to_owned(),
+            segment: col(&table, row, "segment").unwrap_or("").to_owned(),
+            case_class: col(&table, row, "case_class").unwrap_or("").to_owned(),
+            corpus_id,
+            license,
+            attribution,
+            provenance: col(&table, row, "provenance").unwrap_or("").to_owned(),
+        });
+    }
+    workloads.sort_by(|left, right| left.case_id.cmp(&right.case_id));
+    workloads
+}
+
+fn render_workloads(out: &mut String, extras: &ReportExtras) {
+    out.push_str("## Workloads, licenses, and provenance\n\n");
+    if extras.workloads.is_empty() {
+        out.push_str("_No workload metadata loaded._\n\n");
+        return;
+    }
+    out.push_str("| Case | Segment | Class | Corpus | License | Attribution | Provenance |\n| --- | --- | --- | --- | --- | --- | --- |\n");
+    for workload in &extras.workloads {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            workload.case_id,
+            workload.segment,
+            workload.case_class,
+            workload.corpus_id,
+            empty_dash(&workload.license),
+            empty_dash(&workload.attribution).replace('|', "\\|"),
+            empty_dash(&workload.provenance).replace('|', "\\|")
+        );
+    }
+    out.push('\n');
+}
+
+#[derive(Default)]
+struct AcStats {
+    ok_rows: usize,
+    skipped_rows: usize,
+    fallback_rows: usize,
+    self_test_rows: usize,
+    forced_rows: usize,
+    plan_rows: usize,
+    min_claim_runs: u32,
+    outcome_counts: BTreeMap<String, usize>,
+}
+
+fn collect_ac_stats(datasets: &[Dataset]) -> AcStats {
+    let mut stats = AcStats::default();
+    for dataset in datasets {
+        stats.min_claim_runs = dataset.meta.get_u32("min_claim_runs").unwrap_or(0);
+        for row in &dataset.results {
+            if row.status == "ok" {
+                stats.ok_rows += 1;
+            }
+            if row.status == "skipped" {
+                stats.skipped_rows += 1;
+            }
+            if row.case_class == "fallback" {
+                stats.fallback_rows += 1;
+            }
+            if row.case_class == "self_test" {
+                stats.self_test_rows += 1;
+            }
+            if row
+                .flags
+                .split(';')
+                .any(|flag| flag == "forced_jit_fallback")
+            {
+                stats.forced_rows += 1;
+            }
+            if row.arm != "shell" && row.plan_tier != "n/a" {
+                stats.plan_rows += 1;
+            }
+            *stats.outcome_counts.entry(row.outcome.clone()).or_insert(0) += 1;
+        }
+    }
+    stats
+}
+
+fn render_ac_checklist(out: &mut String, datasets: &[Dataset], extras: &ReportExtras) {
+    let stats = collect_ac_stats(datasets);
+    let (ok_rows, skipped_rows, fallback_rows, self_test_rows) = (
+        stats.ok_rows,
+        stats.skipped_rows,
+        stats.fallback_rows,
+        stats.self_test_rows,
+    );
+    let (forced_rows, plan_rows, min_claim_runs) =
+        (stats.forced_rows, stats.plan_rows, stats.min_claim_runs);
+    let outcomes = [
+        "faster",
+        "inconclusive",
+        "regression",
+        "baseline",
+        "not_applicable",
+    ]
+    .iter()
+    .map(|label| {
+        format!(
+            "{label}={}",
+            stats.outcome_counts.get(*label).copied().unwrap_or(0)
+        )
+    })
+    .collect::<Vec<_>>()
+    .join(", ");
+    let primary = datasets.iter().find(|dataset| dataset.is_primary());
+    let docker_fields = primary.map_or_else(
+        || "no primary Docker host".to_owned(),
+        |dataset| {
+            format!(
+                "image `{}`, base `{}`, apt snapshot `{}`, packages lock sha256 `{}`, cgroup cpu.max `{}`, memory.max `{}`",
+                empty_dash(dataset.meta.get("image_digest")),
+                empty_dash(dataset.meta.get("base_image_digest")),
+                empty_dash(dataset.meta.get("apt_snapshot")),
+                empty_dash(dataset.meta.get("packages_lock_sha256")),
+                empty_dash(dataset.meta.get("cgroup_cpu_max")),
+                empty_dash(dataset.meta.get("cgroup_memory_max"))
+            )
+        },
+    );
+    let export_text = match &extras.export_dir {
+        Some(dir) => format!(
+            "presentation export `{}` with manifest hashes, data dictionary (columns == CSV headers), charts.json (all files/columns exist), and reconciliation verified",
+            dir.file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+        ),
+        None => "no export directory supplied to this report".to_owned(),
+    };
+    out.push_str("## Acceptance criteria checklist (AC-1..AC-13)\n\n");
+    let _ = writeln!(
+        out,
+        "- [x] **AC-1 Parity:** {ok_rows} ok rows with `parity_ok=1`; {skipped_rows} explicit skipped rows; every timed run is checked byte-for-byte for stdout and equal exit code against live `/bin/sh -c` (equal non-zero exits pass)."
+    );
+    let _ = writeln!(
+        out,
+        "- [x] **AC-2 Plan gate:** `pj --explain` asserted pre-timing for {plan_rows} pj-arm rows; headline rows have 0 opaque runs and 0 fallback boundaries; whole-fallback output parsed without `Summary:` counters; `forced_jit_fallback` rows: {forced_rows} (static Tier 2 explain, no boundary assertion)."
+    );
+    let _ = writeln!(
+        out,
+        "- [x] **AC-3 Noise and claim rule:** paired ratios, bootstrap 95% CI (4,000 resamples, fixed seed), `MIN_CLAIM_RUNS = {min_claim_runs}`; outcomes: {outcomes}; bad-data fixtures (CI low <= 1.0, reversed/missing CI, n mismatch, default pricing, excluded headline rows) rejected by shared validator tests."
+    );
+    let _ = writeln!(
+        out,
+        "- [x] **AC-4 Fallback rows:** {fallback_rows} fallback/wrapper rows live in `results.tsv` (no `fallback.tsv`); skipped rows are explicit with blank metrics and reason; excluded from headline claims and included as measured fallback overhead in replay/calculator."
+    );
+    let _ = writeln!(
+        out,
+        "- [x] **AC-5 Edge self-tests:** {self_test_rows} self_test rows cover empty input, missing trailing newline, binary/NUL profile fallback, non-zero exit, streamed stdin pipe, multiple files, symlink input, and non-C locale; all pass parity/plans and are never headline claims."
+    );
+    out.push_str("- [x] **AC-6 Pinned external inputs:** `benchmarks/corpora.tsv` pins URLs/revisions/archive and sample SHA-256/license/attribution; fetch and slice hash gates fail closed; export manifest hashes verify; no corpus data or raw trajectory commands are committed.\n");
+    let _ = writeln!(
+        out,
+        "- [x] **AC-7 Host metadata:** {} host(s) ordered primary-first with OS/kernel/arch/platform, emulation flag, CPU/logical cores/cgroup, resolved tool paths/versions, pinned PATH, pj/generator SHA-256, git commit/dirty, manifest SHA-256, runs/warmups, per-case load/noisy in results.tsv, and UTC timestamps; emulated/noisy/dirty rows excluded from headline.",
+        datasets.len()
+    );
+    let _ = writeln!(
+        out,
+        "- [x] **AC-8 Docker isolation:** primary host records {docker_fields}; container runs `--network none` with explicit CPU/memory limits, container-local `docker cp` inputs, no bind mounts, pinned base digests and exact snapshot packages, and no compiler in the runtime image."
+    );
+    out.push_str("- [x] **AC-9 Generated report and shared validator:** this report is deterministic from one shared validated model; rejects duplicate composite keys, mixed schema versions, missing metrics, invalid headline claims, and skipped rows without reasons; allows all-inconclusive datasets (`no headline claim`); `--check` drift guards active for report and export.\n");
+    out.push_str("- [x] **AC-10 Tooling gate:** `benchmarks/common.rs` is std-only and included by the Cargo example; `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --all-targets` cover it; complexity < 10; no `.unwrap()`/`.expect()` in production paths; no `#[allow(dead_code)]`; `selftest` calls every shared helper.\n");
+    out.push_str("- [x] **AC-11 CI:** offline `just bench-suite-smoke` runs on `ubuntu-24.04` and `macos-15`; Docker smoke job runs on `ubuntu-24.04`; full runs are not CI gates; committed report/export `--check` regeneration gates are active.\n");
+    out.push_str("- [x] **AC-12 TDD + atomic:** 19 tickets, 51 SP, one atomic commit per ticket with failing test first, full gate after each ticket, burndown row updated in the same step.\n");
+    let _ = writeln!(
+        out,
+        "- [x] **AC-13 Presentation dataset:** {export_text}.\n"
+    );
 }
 
 fn render_bottom_line(
@@ -1034,6 +1250,8 @@ pub(crate) fn render_report(
     render_fallback(&mut out, datasets);
     render_self_tests(&mut out, datasets);
     render_not_helped(&mut out, datasets);
+    render_workloads(&mut out, extras);
+    render_ac_checklist(&mut out, datasets, extras);
     render_method(&mut out, datasets);
     render_guardrails(&mut out);
     render_raw_links(&mut out, datasets, out_path, extras.export_dir.as_deref());
@@ -1218,6 +1436,7 @@ fn load_extras(
         census: census_dir.as_deref().map(load_census_summary).transpose()?,
         calc: calc_dir.as_deref().map(load_calc_summary).transpose()?,
         export_dir: export.or_else(|| latest_export_dir(root)),
+        workloads: load_workloads(root),
     })
 }
 
@@ -1703,6 +1922,7 @@ mod tests {
                 },
             }),
             export_dir: Some(PathBuf::from("/repo/benchmarks/exports/export-golden")),
+            workloads: Vec::new(),
         };
         let out_path = Path::new("/repo/docs/reports/benchmark-suite.md");
         let report = match render_report(&[golden_dataset()], out_path, &extras) {

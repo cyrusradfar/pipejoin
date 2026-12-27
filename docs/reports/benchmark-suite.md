@@ -766,6 +766,53 @@ Inconclusive (95% CI spans 1.0 or n < min_claim_runs) is not a win; fallback, sk
 - Inconclusive headline rows: none.
 - Rows excluded from headline claims: fallback=58, self_test=32; explicit skipped rows: 0.
 
+## Workloads, licenses, and provenance
+
+| Case | Segment | Class | Corpus | License | Attribution | Provenance |
+| --- | --- | --- | --- | --- | --- | --- |
+| analysis-distinct | analysis_aggregation | headline | loghub-openssh | CC-BY-4.0 | Loghub OpenSSH (logpai/loghub, Zenodo record 8196385) | ClickBench Q5/Q6 COUNT(DISTINCT) shape adapted; grep -F Invalid user then cut field 8 username |
+| analysis-jsonl-distinct | analysis_aggregation | headline | jsonbench-bluesky | CC-BY-NC-SA-4.0 | ClickHouse JSONBench/ClickBench Bluesky file_0001.json.gz (1M NDJSON events) | JSONBench + ClickBench Q5 distinct shape adapted; jq -r '.did' |
+| analysis-jsonl-topk | analysis_aggregation | headline | jsonbench-bluesky | CC-BY-NC-SA-4.0 | ClickHouse JSONBench/ClickBench Bluesky file_0001.json.gz (1M NDJSON events) | JSONBench + ClickBench Q9/Q13 group-by top-K shape adapted; jq -r '.commit.collection' |
+| analysis-line-count | analysis_aggregation | headline | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | uawk-bench / DevBench line-count shape adapted; matches eligible census template cat <arg> \| wc -l on Loghub Hadoop |
+| analysis-sum | analysis_aggregation | headline | loghub-openssh | CC-BY-4.0 | Loghub OpenSSH (logpai/loghub, Zenodo record 8196385) | uawk-bench sum shape adapted; awk '{s += $2}' sums day-of-month field with nonzero sum on every slice |
+| analysis-wordcount | analysis_aggregation | headline | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | uawk-bench wordcount/groupby + DevBench sort 500k lines shapes adapted; awk '{print $3}' extracts log level |
+| fallback-jit-fail | fallback | fallback | loghub-openssh | CC-BY-4.0 | Loghub OpenSSH (logpai/loghub, Zenodo record 8196385) | fallback matrix (PJ-109): Tier 2 JIT forced failure falls back to host awk |
+| fallback-locale | fallback | fallback | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | fallback matrix (PJ-109): non-C locale whole-pipeline fallback |
+| fallback-partial-flag | fallback | fallback | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | fallback matrix (PJ-109): grep -i unsupported flag partial fallback |
+| fallback-partial-jq | fallback | fallback | jsonbench-bluesky | CC-BY-NC-SA-4.0 | ClickHouse JSONBench/ClickBench Bluesky file_0001.json.gz (1M NDJSON events) | fallback matrix (PJ-109): complex jq expression partial fallback |
+| fallback-partial-regex | fallback | fallback | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | fallback matrix (PJ-109): grep -E regex flag partial fallback |
+| fallback-profile-nul | fallback | fallback | generated-binary-nul | — | — | fallback matrix (PJ-109): NUL-injected profile fallback with grep without -a |
+| fallback-whole-compound | fallback | fallback | generated-log | — | — | fallback matrix (PJ-109): compound shell syntax whole fallback |
+| search-log-count | search_extraction | headline | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | DevBench CLI "Count ERROR, log" shape adapted; literal MRAppMaster chosen for nonzero hits on every slice |
+| search-log-filter | search_extraction | headline | loghub-bgl | CC-BY-4.0 | Loghub BGL (logpai/loghub, Zenodo record 8196385) | uawk-bench filter/select shape adapted; grep -Fv ERROR counts lines without ERROR |
+| search-log-topk | search_extraction | headline | loghub-openssh | CC-BY-4.0 | Loghub OpenSSH (logpai/loghub, Zenodo record 8196385) | DevBench / ripgrep benchsuite top-K log search shape adapted; literal Invalid user with cut field 8 (username) |
+| search-text-rare | search_extraction | headline | opensubtitles-en | OPUS-OpenSubtitles-2016-terms | OPUS OpenSubtitles 2016 mono en (object.pouta.csc.fi), ripgrep benchsuite approach | ripgrep benchsuite subtitles literal / DevBench rare-token search shape adapted; literal Guadalajara |
+| self-test-binary-nul | self_test | self_test | generated-binary-nul | — | — | self-test fixture (PJ-103): NUL bytes profile fallback |
+| self-test-empty | self_test | self_test | generated-empty | — | — | self-test fixture (PJ-103): empty input |
+| self-test-multiple-files | self_test | self_test | generated-multifile | — | — | self-test fixture (PJ-103): multiple file inputs |
+| self-test-no-newline | self_test | self_test | generated-no-newline | — | — | self-test fixture (PJ-103): no trailing newline |
+| self-test-non-c-locale | self_test | self_test | generated-log | — | — | self-test fixture (PJ-103): non-C locale whole fallback |
+| self-test-nonzero-exit | self_test | self_test | generated-log | — | — | self-test fixture (PJ-103): non-zero exit pipeline |
+| self-test-stdin-pipe | self_test | self_test | generated-stdin | — | — | self-test fixture (PJ-103): streamed stdin pipe |
+| self-test-symlink-input | self_test | self_test | generated-symlink | — | — | self-test fixture (PJ-103): symlink input |
+| wrapper-overhead | fallback | fallback | loghub-hadoop | CC-BY-4.0 | Loghub Hadoop (logpai/loghub, Zenodo record 8196385) | fallback matrix (PJ-109): pj-sh wrapper overhead vs pj -- vs shell |
+
+## Acceptance criteria checklist (AC-1..AC-13)
+
+- [x] **AC-1 Parity:** 532 ok rows with `parity_ok=1`; 0 explicit skipped rows; every timed run is checked byte-for-byte for stdout and equal exit code against live `/bin/sh -c` (equal non-zero exits pass).
+- [x] **AC-2 Plan gate:** `pj --explain` asserted pre-timing for 400 pj-arm rows; headline rows have 0 opaque runs and 0 fallback boundaries; whole-fallback output parsed without `Summary:` counters; `forced_jit_fallback` rows: 12 (static Tier 2 explain, no boundary assertion).
+- [x] **AC-3 Noise and claim rule:** paired ratios, bootstrap 95% CI (4,000 resamples, fixed seed), `MIN_CLAIM_RUNS = 5`; outcomes: faster=243, inconclusive=1, regression=20, baseline=88, not_applicable=180; bad-data fixtures (CI low <= 1.0, reversed/missing CI, n mismatch, default pricing, excluded headline rows) rejected by shared validator tests.
+- [x] **AC-4 Fallback rows:** 116 fallback/wrapper rows live in `results.tsv` (no `fallback.tsv`); skipped rows are explicit with blank metrics and reason; excluded from headline claims and included as measured fallback overhead in replay/calculator.
+- [x] **AC-5 Edge self-tests:** 64 self_test rows cover empty input, missing trailing newline, binary/NUL profile fallback, non-zero exit, streamed stdin pipe, multiple files, symlink input, and non-C locale; all pass parity/plans and are never headline claims.
+- [x] **AC-6 Pinned external inputs:** `benchmarks/corpora.tsv` pins URLs/revisions/archive and sample SHA-256/license/attribution; fetch and slice hash gates fail closed; export manifest hashes verify; no corpus data or raw trajectory commands are committed.
+- [x] **AC-7 Host metadata:** 2 host(s) ordered primary-first with OS/kernel/arch/platform, emulation flag, CPU/logical cores/cgroup, resolved tool paths/versions, pinned PATH, pj/generator SHA-256, git commit/dirty, manifest SHA-256, runs/warmups, per-case load/noisy in results.tsv, and UTC timestamps; emulated/noisy/dirty rows excluded from headline.
+- [x] **AC-8 Docker isolation:** primary host records image `sha256:d5208c29d510dc73ec1a0cdc7a5c62ac8897230acc8a695f0764676e56208a8e`, base `sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09`, apt snapshot `https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/ date=2026-12-27`, packages lock sha256 `6ea27d7b84002740d34a8b86aca45d56d7d4445407cfff9b171478505d7b867e`, cgroup cpu.max `400000 100000`, memory.max `4294967296`; container runs `--network none` with explicit CPU/memory limits, container-local `docker cp` inputs, no bind mounts, pinned base digests and exact snapshot packages, and no compiler in the runtime image.
+- [x] **AC-9 Generated report and shared validator:** this report is deterministic from one shared validated model; rejects duplicate composite keys, mixed schema versions, missing metrics, invalid headline claims, and skipped rows without reasons; allows all-inconclusive datasets (`no headline claim`); `--check` drift guards active for report and export.
+- [x] **AC-10 Tooling gate:** `benchmarks/common.rs` is std-only and included by the Cargo example; `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --all-targets` cover it; complexity < 10; no `.unwrap()`/`.expect()` in production paths; no `#[allow(dead_code)]`; `selftest` calls every shared helper.
+- [x] **AC-11 CI:** offline `just bench-suite-smoke` runs on `ubuntu-24.04` and `macos-15`; Docker smoke job runs on `ubuntu-24.04`; full runs are not CI gates; committed report/export `--check` regeneration gates are active.
+- [x] **AC-12 TDD + atomic:** 19 tickets, 51 SP, one atomic commit per ticket with failing test first, full gate after each ticket, burndown row updated in the same step.
+- [x] **AC-13 Presentation dataset:** presentation export `export-218940442df1` with manifest hashes, data dictionary (columns == CSV headers), charts.json (all files/columns exist), and reconciliation verified.
+
 ## Method, versions, and limits
 
 - Comparator oracle: live `/bin/sh -c '<pipeline>'` under `LC_ALL=C` on the same host and input; every timed run is checked for byte-identical stdout and equal exit code (equal non-zero exits pass).

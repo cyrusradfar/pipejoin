@@ -343,6 +343,45 @@ directory. The report links the export directory (`manifest.json`,
 `data_dictionary.json`, `DATA_DICTIONARY.md`, `charts.json`) under Raw inputs
 when supplied with `--export` (or auto-discovered under `benchmarks/exports/`).
 
+### Committed snapshot and chart guide
+
+The current committed snapshot (`2026-12-27`) contains:
+
+- Raw runs: `benchmarks/results/docker-20261227T092411Z/` (native Linux Docker
+  primary host) and `benchmarks/results/local-20261227t092528/` (macOS local
+  secondary host), each with `meta.tsv`, `results.tsv`, and `samples.tsv`.
+- Census, replay, and calculator aggregates:
+  `benchmarks/results/census-2026-12-27/`, `benchmarks/results/replay-2026-12-27/`,
+  and `benchmarks/results/calc-2026-12-27/`.
+- Presentation export: `benchmarks/exports/export-218940442df1/` with the tidy
+  CSV tables, `manifest.json`, `data_dictionary.json`, `DATA_DICTIONARY.md`,
+  and `charts.json`.
+- Generated report: `docs/reports/benchmark-suite.md`, including the
+  decision-first bottom line, per-host measured tables, fallback/self-test
+  views, "where pj does not help", workloads/licenses/provenance, the
+  AC-1..AC-13 acceptance checklist, method/limits, guardrails, and raw/export
+  links.
+
+Regeneration and drift checks from a clean checkout:
+
+```sh
+just bench-suite-smoke
+just bench-suite-report --check
+just bench-suite-export --check
+```
+
+Chart guide for designers (no prose parsing needed): open
+`benchmarks/exports/export-218940442df1/charts.json` and
+`DATA_DICTIONARY.md`. Each chart spec names its CSV files, required columns,
+filters, encodings, notes, and guardrails: `speedup_by_size`,
+`arm_comparison`, `wall_vs_cpu_tradeoff`, `cold_vs_warm_tier2`,
+`fallback_overhead`, `routing_funnel`, `template_frequency`,
+`per_task_views`, `savings_tornado`, and `where_not_helped`. Labels are split
+into `evidence_class` (`measured`/`modeled`/deferred `observed`) and `outcome`
+(`faster`/`inconclusive`/`regression`/`baseline`/`not_applicable`); `pj_default`
+is never priced; hosts and sources are never pooled; raw samples are shown as
+points (`samples.csv`), not smoothed; inconclusive rows stay visible.
+
 ### Adding a case
 
 No runner or core-loop change is needed for manifest cases:

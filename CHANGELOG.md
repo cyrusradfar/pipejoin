@@ -4,6 +4,16 @@ All notable changes to Pipejoin are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Agent benchmark suite tooling (`crates/pipejoin-cli/examples/bench_suite/` + `benchmarks/common.rs`): pure-std SHA-256/helpers, validated raw schemas and claim rules, live parity and pre-timing `--explain` plan gate, balanced paired rounds with bootstrap CI, edge self-tests and fake-`pj` negative fixtures.
+- Pinned corpus manifest and fail-closed fetch/slice tooling for Loghub Hadoop/OpenSSH/BGL, OPUS OpenSubtitles, JSONBench Bluesky, NL2Bash, and the HuggingFace DeepSeek V4 Flash SWE-bench trajectory snapshot (raw data stays under `target/`).
+- Search & Extraction, Analysis & Aggregation (including Tier 2 `awk` sum cold/warm JIT), fallback/wrapper, and edge self-test cases with reviewed `plans.tsv`.
+- Pinned Ubuntu 24.04 snapshot Docker image/lane (no compiler or network tools in runtime, container-local data, no bind mounts) and offline smoke.
+- Coding routing census (`bench-suite-census`), pre-registered command-mix replay (`bench-suite-replay`), savings calculator/sensitivity (`bench-suite-calc`), deterministic multi-host Markdown report (`bench-suite-report`), and chart-ready presentation export with manifest, data dictionary, and chart specs (`bench-suite-export`).
+- Committed benchmark snapshot: raw runs and aggregates under `benchmarks/results/`, export under `benchmarks/exports/export-218940442df1/`, and generated report `docs/reports/benchmark-suite.md` with AC-1..AC-13 checklist.
+- CI benchmark-suite smoke on Ubuntu/macOS and Docker smoke job; runbook in `benchmarks/README.md`.
+
 ### Fixed
 
 - `pj --help` now lists options and exit codes and no longer prints a circular `Try 'pj --help'.` line. `pj init --help` and `pj shell-eligible --help` print subcommand usage and exit 0.

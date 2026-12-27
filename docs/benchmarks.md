@@ -1,6 +1,6 @@
 # Measured Benchmarks (Launch MVP)
 
-For the agent benchmark suite (pinned external corpora, Docker primary lane, multi-host report), see [`benchmarks/README.md`](../benchmarks/README.md). The launch benchmark below remains the reproducible on-host baseline record.
+For the agent benchmark suite (pinned external corpora, Docker primary lane, multi-host report), see [`benchmarks/README.md`](../benchmarks/README.md). The generated snapshot is [`docs/reports/benchmark-suite.md`](reports/benchmark-suite.md) with chart-ready data in [`benchmarks/exports/export-218940442df1/`](../benchmarks/exports/export-218940442df1/manifest.json). The launch benchmark below remains the reproducible on-host baseline record.
 
 These are locally measured numbers for the README draft. They are a snapshot, not a guarantee; no performance or scaling claim is hardcoded in the code or docs beyond this measurement record. Re-run `just bench` on your host for current numbers.
 
