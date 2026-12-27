@@ -56,9 +56,9 @@ jobs:
           zsh --version; fish --version; /bin/bash --version | head -1; bash --version | head -1
           sh --version 2>&1 || true
           uname -a
-      - name: Check
+      - name: Verify
         env:
           PJ_REQUIRE_SHELLS: "1"
-        run: just check
-      - run: cargo build --release --locked
+          PJ_PARITY_CASES: "16"
+        run: just verify
       - run: ./target/release/pj --version

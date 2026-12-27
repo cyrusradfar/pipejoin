@@ -654,10 +654,22 @@ impl Pass for DropIdentityCatPass {
         if ir.is_whole_fallback() {
             return Ok(ir);
         }
-        let mut items = Vec::with_capacity(ir.items.len());
-        for item in std::mem::take(&mut ir.items) {
+        let last_position = ir.items.len().saturating_sub(1);
+        let item_count = ir.items.len();
+        let source_is_files = matches!(ir.source, Source::Files(_));
+        let mut items = Vec::with_capacity(item_count);
+        for (position, item) in std::mem::take(&mut ir.items).into_iter().enumerate() {
             match item {
                 PlanItem::Stage(stage) if matches!(stage.op, StageOp::Identity) => {
+                    let keep_trailing =
+                        position == last_position && (item_count > 1 || source_is_files);
+                    if keep_trailing {
+                        // A trailing bare `cat` determines pipeline exit status: the real
+                        // cat succeeds even when an earlier stage failed or the file source
+                        // was missing.
+                        items.push(PlanItem::Stage(stage));
+                        continue;
+                    }
                     if let Some(row) = ir.rows.iter_mut().find(|r| r.index == stage.origin)
                         && row.status != RowStatus::Source
                     {

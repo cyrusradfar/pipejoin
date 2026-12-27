@@ -134,6 +134,33 @@ fn sort_plan() -> PipelineIr {
 }
 
 #[test]
+fn trailing_identity_cat_is_kept_for_exit_status() {
+    let rows = vec![
+        row(1, "grep x", RowStatus::Supported, Tier::Tier1),
+        row(2, "cat", RowStatus::Supported, Tier::Tier1),
+    ];
+    let ir = base_ir(
+        vec![
+            stage(1, " grep x ", grep_op(true)),
+            stage(2, " cat ", StageOp::Identity),
+        ],
+        rows,
+    );
+    let planned = run_default(ir);
+    assert_eq!(planned.items.len(), 2);
+    assert_eq!(planned.rows[1].status, RowStatus::Supported);
+    let rows = vec![
+        row(1, "cat", RowStatus::Source, Tier::Tier1),
+        row(2, "cat", RowStatus::Supported, Tier::Tier1),
+    ];
+    let mut ir = base_ir(vec![stage(1, " cat f ", StageOp::Identity)], rows);
+    ir.source = Source::Files(vec![std::path::PathBuf::from("f")]);
+    let planned = run_default(ir);
+    assert_eq!(planned.items.len(), 1);
+    assert_eq!(planned.rows[1].status, RowStatus::Supported);
+}
+
+#[test]
 fn sort_is_its_own_barrier_group() {
     let planned = sort_plan();
     let rows = &planned.rows;
