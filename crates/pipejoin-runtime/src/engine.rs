@@ -21,9 +21,9 @@ fn map_downstream_error(error: RuntimeError, _stage: usize) -> OperatorError {
     match error {
         RuntimeError::Operator { stage, message } => OperatorError::Stage { stage, message },
         RuntimeError::Io(error) => OperatorError::Io(error),
-        RuntimeError::Internal(message) | RuntimeError::Worker(message) => {
-            OperatorError::Message(message)
-        }
+        RuntimeError::Internal(message)
+        | RuntimeError::JitUnavailable(message)
+        | RuntimeError::Worker(message) => OperatorError::Message(message),
         RuntimeError::ChannelClosed { chunk } => {
             OperatorError::Message(format!("worker channel closed before chunk {chunk}"))
         }

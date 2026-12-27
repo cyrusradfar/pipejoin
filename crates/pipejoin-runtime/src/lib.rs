@@ -7,6 +7,7 @@ mod input;
 mod output;
 mod parallel;
 mod parallel_sort;
+mod tier2;
 
 pub use engine::{FusedChain, RunOutcome, execute_chain};
 pub use error::RuntimeError;
@@ -17,6 +18,7 @@ pub use input::{
 };
 pub use output::OutputWriter;
 pub use parallel::{PREFIX_BATCH_BYTES, PREFIX_CHANNEL_BATCHES, PipelineOutcome, execute_planned};
+pub use tier2::jit_sum_available;
 
 #[cfg(test)]
 mod op_tests;

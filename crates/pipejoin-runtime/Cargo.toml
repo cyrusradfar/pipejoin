@@ -11,9 +11,9 @@ description = "Fused execution runtime and hybrid OS-pipe orchestration for Pipe
 pipejoin-ir = { path = "../pipejoin-ir" }
 pipejoin-jit = { path = "../pipejoin-jit" }
 pipejoin-ops = { path = "../pipejoin-ops" }
+libc.workspace = true
 memchr.workspace = true
 memmap2.workspace = true
-libc.workspace = true
 thiserror.workspace = true
 
 [lints]

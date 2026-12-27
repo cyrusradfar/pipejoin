@@ -162,18 +162,24 @@ fn build_execution_operators(
     let mut operators: Vec<Box<dyn Operator>> = Vec::with_capacity(entries.len());
     for (index, (origin, op)) in entries.iter().enumerate() {
         let stage = stage_offset + index + 1;
-        let built: Result<Box<dyn Operator>, OperatorError> = match op {
-            StageOp::Sort(spec) if plan.is_enabled() && plan.parallel_sort.contains(origin) => {
-                Ok(Box::new(ParallelSortOp::new(
-                    *spec,
-                    plan.jobs,
-                    plan.thresholds.sort_min_bytes,
-                    Arc::clone(sort_flag),
-                )))
-            }
-            _ => build_operator(op),
-        };
-        operators.push(built.map_err(|error| operator_error(error, stage))?);
+        if let StageOp::Sort(spec) = op
+            && plan.is_enabled()
+            && plan.parallel_sort.contains(origin)
+        {
+            operators.push(Box::new(ParallelSortOp::new(
+                *spec,
+                plan.jobs,
+                plan.thresholds.sort_min_bytes,
+                Arc::clone(sort_flag),
+            )));
+            continue;
+        }
+        if let Some(tier2) = crate::tier2::build_tier2_operator(op)? {
+            operators.push(tier2);
+            continue;
+        }
+        let built = build_operator(op).map_err(|error| operator_error(error, stage))?;
+        operators.push(built);
     }
     Ok(operators)
 }

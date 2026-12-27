@@ -67,6 +67,10 @@ pub fn execute_supported_run(
 ) -> Result<RunOutcome, RuntimeError> {
     let mut operators = Vec::with_capacity(ops.len());
     for (index, op) in ops.iter().enumerate() {
+        if let Some(tier2) = crate::tier2::build_tier2_operator(op)? {
+            operators.push(tier2);
+            continue;
+        }
         let built = build_operator(op).map_err(|error| operator_error(error, index + 1))?;
         operators.push(built);
     }

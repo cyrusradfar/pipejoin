@@ -3,8 +3,9 @@
 use std::fmt::Write as _;
 
 use pipejoin_ir::{
-    InputProfile, ParallelPlan, ParallelThresholds, PassManager, PipelineIr, PlanItem, RowStatus,
-    SerialReason, StageRow, Tier, apply_input_profile, plan_parallelism,
+    AggregateSpec, InputProfile, OpaqueRun, ParallelPlan, ParallelThresholds, PassManager,
+    PipelineIr, PlanItem, RowStatus, SerialReason, StageOp, StageRow, Tier, apply_input_profile,
+    plan_parallelism,
 };
 use pipejoin_ops::{CommandRegistry, build_pipeline};
 use pipejoin_runtime::probe_input_for_plan;
@@ -206,6 +207,55 @@ pub(crate) fn plan_pipeline(pipeline: &str, jobs: usize) -> PlannedPipeline {
 pub(crate) fn explain_pipeline(pipeline: &str, jobs: usize) -> String {
     let planned = plan_pipeline(pipeline, jobs);
     render_explain(pipeline, &planned.ir, None, &planned.parallel)
+}
+
+/// Whether a supported plan still contains a Tier 2 `awk` sum stage.
+pub(crate) fn has_awk_sum(ir: &PipelineIr) -> bool {
+    ir.items.iter().any(|item| {
+        matches!(
+            item,
+            PlanItem::Stage(stage)
+                if matches!(&stage.op, StageOp::Aggregate(AggregateSpec::AwkSum { .. }))
+        )
+    })
+}
+
+/// Lower Tier 2 `awk` sum stages to opaque host-`awk` runs when JIT is unavailable.
+pub(crate) fn lower_jit_unavailable(planned: &mut PlannedPipeline, pipeline: &str, jobs: usize) {
+    let old = std::mem::replace(&mut planned.ir, PipelineIr::empty());
+    let mut rows = old.rows;
+    let mut items = Vec::with_capacity(old.items.len());
+    for item in old.items {
+        match item {
+            PlanItem::Stage(stage)
+                if matches!(&stage.op, StageOp::Aggregate(AggregateSpec::AwkSum { .. })) =>
+            {
+                if let Some(row) = rows.iter_mut().find(|row| row.index == stage.origin) {
+                    row.status = RowStatus::Opaque;
+                    row.group = None;
+                    row.barrier = false;
+                    row.fallback_note = Some("jit unavailable".to_owned());
+                }
+                items.push(PlanItem::Opaque(OpaqueRun {
+                    raw: stage.raw,
+                    origins: vec![stage.origin],
+                }));
+            }
+            other => items.push(other),
+        }
+    }
+    let transformed = PipelineIr {
+        source: old.source,
+        items,
+        rows,
+        whole_fallback: old.whole_fallback,
+    };
+    let ir = match PassManager::new().run(transformed) {
+        Ok(planned_ir) => planned_ir,
+        Err(_) => PipelineIr::whole_fallback(pipeline, None),
+    };
+    planned.parallel = plan_parallelism(&ir, &planned.profile, jobs, &planned.parallel.thresholds);
+    planned.ir = ir;
 }
 
 /// Produce `--explain` output for whole-pipeline fallback without probing input.

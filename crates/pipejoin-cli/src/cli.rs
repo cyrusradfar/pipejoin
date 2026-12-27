@@ -5,7 +5,9 @@ use std::ffi::{OsStr, OsString};
 use std::process::Command;
 
 use pipejoin_ir::PlanItem;
-use pipejoin_runtime::{Input, OutputWriter, execute_hybrid, execute_planned};
+use pipejoin_runtime::{
+    Input, OutputWriter, RuntimeError, execute_hybrid, execute_planned, jit_sum_available,
+};
 
 /// Maximum worker count accepted by `--jobs`.
 pub const MAX_JOBS: u16 = 256;
@@ -215,14 +217,11 @@ fn execute_fallback_plan(ir: &pipejoin_ir::PipelineIr) -> i32 {
     }
 }
 
-fn execute_supported_plan(planned: &crate::explain::PlannedPipeline, jobs: usize) -> i32 {
-    let mut input = match Input::open(&planned.ir.source) {
-        Ok(input) => input,
-        Err(error) => {
-            eprintln!("pj: {error}");
-            return 1;
-        }
-    };
+fn execute_supported_plan(
+    planned: &crate::explain::PlannedPipeline,
+    jobs: usize,
+) -> Result<i32, RuntimeError> {
+    let mut input = Input::open(&planned.ir.source)?;
     let mut sink = OutputWriter::new(std::io::stdout());
     let executed = execute_planned(
         &planned.ir,
@@ -234,18 +233,12 @@ fn execute_supported_plan(planned: &crate::explain::PlannedPipeline, jobs: usize
     );
     match executed {
         Ok(outcome) => match sink.finish() {
-            Ok(_) => outcome.exit_status(),
-            Err(error) if error.is_broken_pipe() => outcome.exit_status(),
-            Err(error) => {
-                eprintln!("pj: {error}");
-                1
-            }
+            Ok(_) => Ok(outcome.exit_status()),
+            Err(error) if error.is_broken_pipe() => Ok(outcome.exit_status()),
+            Err(error) => Err(error),
         },
-        Err(error) if error.is_broken_pipe() => 0,
-        Err(error) => {
-            eprintln!("pj: {error}");
-            1
-        }
+        Err(error) if error.is_broken_pipe() => Ok(0),
+        Err(error) => Err(error),
     }
 }
 
@@ -278,14 +271,27 @@ fn run_action(options: &CliOptions) -> i32 {
                 print!("{text}");
                 return 0;
             }
-            let planned = crate::explain::plan_pipeline(pipeline, jobs);
+            let mut planned = crate::explain::plan_pipeline(pipeline, jobs);
             if planned.ir.is_whole_fallback() {
                 return run_shell_pipeline(pipeline);
+            }
+            if crate::explain::has_awk_sum(&planned.ir) && !jit_sum_available() {
+                crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
             }
             if has_unsupported_items(&planned) {
                 return execute_fallback_plan(&planned.ir);
             }
-            execute_supported_plan(&planned, jobs)
+            match execute_supported_plan(&planned, jobs) {
+                Ok(status) => status,
+                Err(RuntimeError::JitUnavailable(_)) => {
+                    crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
+                    execute_fallback_plan(&planned.ir)
+                }
+                Err(error) => {
+                    eprintln!("pj: {error}");
+                    1
+                }
+            }
         }
     }
 }

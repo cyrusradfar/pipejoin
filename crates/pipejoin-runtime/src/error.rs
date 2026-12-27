@@ -17,6 +17,9 @@ pub enum RuntimeError {
     /// Internal runtime failure.
     #[error("runtime failure: {0}")]
     Internal(String),
+    /// JIT compilation or cache loading was unavailable.
+    #[error("JIT unavailable: {0}")]
+    JitUnavailable(String),
     /// Worker thread failure or panic.
     #[error("worker failure: {0}")]
     Worker(String),

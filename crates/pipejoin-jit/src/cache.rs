@@ -261,6 +261,11 @@ fn load_artifact(dir: &Path, hash: &str, info: &TargetInfo) -> Option<(u64, Vec<
 pub(crate) fn compile_cached_sum(
     cache_dir: Option<&Path>,
 ) -> Result<(SumKernel, CacheOutcome), JitError> {
+    if std::env::var_os("PIPEJOIN_JIT_FORCE_FAIL").is_some_and(|value| !value.is_empty()) {
+        return Err(JitError::Init(
+            "forced JIT failure via PIPEJOIN_JIT_FORCE_FAIL".to_owned(),
+        ));
+    }
     let benchmark_module = build_module()?;
     let info = target_info(benchmark_module.isa());
     let hash = cache_key(&info);
