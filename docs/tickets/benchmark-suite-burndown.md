@@ -4,7 +4,7 @@
 **Design:** `docs/design/benchmark-suite.md`
 **Tickets:** `docs/tickets/benchmark-suite.md`
 **Total Story Points:** 51
-**Status:** IN PROGRESS — 17/19 tickets, 46/51 SP
+**Status:** IN PROGRESS — 18/19 tickets, 49/51 SP
 
 ## Story Point Breakdown
 
@@ -26,8 +26,8 @@
 | PJ-114 | Static routing census from pinned sources | 3 | PJ-102, PJ-104 | ✅ Done | ✅ | ✅ | 0964062 | — |
 | PJ-115 | Coding command-mix replay and modeled savings | 3 | PJ-106..PJ-109, PJ-114 | ✅ Done | ✅ | ✅ | 0567f3b | — |
 | PJ-116 | Savings calculator, sensitivity, report integration | 3 | PJ-112, PJ-115 | ✅ Done | ✅ | ✅ | 55c9a65 | — |
-| PJ-117 | Presentation dataset export, data dictionary, chart specs | 3 | PJ-112, PJ-114, PJ-115, PJ-116 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-118 | Full runs and committed raw/presentation snapshot | 3 | PJ-101..PJ-117 | ⬜ Planned | — | — | — | — |
+| PJ-117 | Presentation dataset export, data dictionary, chart specs | 3 | PJ-112, PJ-114, PJ-115, PJ-116 | ✅ Done | ✅ | ✅ | a3569ec | — |
+| PJ-118 | Full runs and committed raw/presentation snapshot | 3 | PJ-101..PJ-117 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-119 | Report audit, AC verification, docs closeout, burndown | 2 | PJ-118 | ⬜ Planned | — | — | — | — |
 | **TOTAL** | | **51 SP** | | | | | | |
 

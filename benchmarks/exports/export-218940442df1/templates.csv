@@ -1,0 +1,54 @@
+schema_version,source_id,rank,template_id,template_label,category,count,share_of_commands,share_of_pipelines
+1,nl2bash,1,tpl_87eb4eaa94cf,cat <arg> | wc -l,eligible,6,0.000476,0.000678
+1,nl2bash,2,tpl_849552de12ca,sort | uniq -c,eligible,2,0.000159,0.000226
+1,nl2bash,3,tpl_6ff4934604c9,tr -s <arg> | cut -d <arg> -f <arg>,eligible,2,0.000159,0.000226
+1,nl2bash,4,tpl_203e4bb4b62a,cat <arg> <arg> | sort -u,eligible,1,0.000079,0.000113
+1,nl2bash,5,tpl_c9a7360bcb59,cat <arg> | cut -d <arg> -f <arg>,eligible,1,0.000079,0.000113
+1,nl2bash,6,tpl_59fea835b605,cat <arg> | grep <arg>,eligible,1,0.000079,0.000113
+1,nl2bash,7,tpl_f8d133950a03,cat <arg> | head -n <arg>,eligible,1,0.000079,0.000113
+1,nl2bash,8,tpl_fa874ab36099,cat <arg> | head -n <arg> | tail -n <arg>,eligible,1,0.000079,0.000113
+1,nl2bash,9,tpl_877563ebe384,cat <arg> | sort | uniq,eligible,1,0.000079,0.000113
+1,nl2bash,10,tpl_0c02220a3702,cat <arg> | tr -s <arg> | cut -d <arg> -f <arg>,eligible,1,0.000079,0.000113
+1,nl2bash,11,tpl_29a50bf861c4,cat <arg> | tr -s <arg> | cut -d <arg> -f4,eligible,1,0.000079,0.000113
+1,nl2bash,12,tpl_dffcdc421576,sort | uniq -c | sort -n,eligible,1,0.000079,0.000113
+1,nl2bash,13,tpl_c3dd7a2b4747,uniq -c | sort -n | tail -n1,eligible,1,0.000079,0.000113
+1,nl2bash,1,tpl_c5afaf9b94a4,find <arg> -name <arg>,ineligible,297,0.023558,0.033537
+1,nl2bash,2,tpl_3e6630c7b2a1,find <arg> -type <arg> -exec <arg> <arg> <arg> <arg>,ineligible,119,0.009439,0.013437
+1,nl2bash,3,tpl_ced430d04595,find <arg> -type <arg> -name <arg>,ineligible,91,0.007218,0.010276
+1,nl2bash,4,tpl_5a29a91bd5a1,find <arg> -type <arg>,ineligible,77,0.006108,0.008695
+1,nl2bash,5,tpl_da5240bfbef5,find <arg> -perm <arg>,ineligible,74,0.005870,0.008356
+1,nl2bash,6,tpl_0ae771dc39f5,unparsed: find <arg> -name <arg>,ineligible,73,0.005790,0.008243
+1,nl2bash,7,tpl_949515beb137,find <arg> -name <arg> -exec <arg> <arg> <arg>,ineligible,61,0.004839,0.006888
+1,nl2bash,8,tpl_516962f99742,find <arg> -name <arg> -print,ineligible,55,0.004363,0.006210
+1,nl2bash,9,tpl_325d9eeae244,alias <arg>,ineligible,53,0.004204,0.005985
+1,nl2bash,10,tpl_b7260bd9be2c,find <arg> -iname <arg>,ineligible,52,0.004125,0.005872
+1,nl2bash,11,tpl_edba40876c2c,find <arg> -size <arg>,ineligible,52,0.004125,0.005872
+1,nl2bash,12,tpl_7ef7599f02e0,mkdir <arg>,ineligible,50,0.003966,0.005646
+1,nl2bash,13,tpl_7163eefff605,find <arg> -name <arg> -exec <arg> <arg> <arg> <arg>,ineligible,41,0.003252,0.004630
+1,nl2bash,14,tpl_f2506aa42a1b,find -name <arg>,ineligible,36,0.002856,0.004065
+1,nl2bash,15,tpl_c9e7d38214e1,find <arg> -mtime <arg>,ineligible,36,0.002856,0.004065
+1,nl2bash,16,tpl_f1d1fa2d9d1b,find <arg> -type <arg> -exec <arg> <arg> <arg>,ineligible,36,0.002856,0.004065
+1,nl2bash,17,tpl_5e08b4ed79eb,find <arg>,ineligible,34,0.002697,0.003839
+1,nl2bash,18,tpl_8c081b3d3c0e,sudo <arg> <arg> <arg>,ineligible,34,0.002697,0.003839
+1,nl2bash,19,tpl_6ac79d7dddf2,find <arg> -name <arg> -type <arg>,ineligible,32,0.002538,0.003613
+1,nl2bash,20,tpl_1edcd7d20639,shopt -s <arg>,ineligible,28,0.002221,0.003162
+1,swe-deepseek-v4-flash,1,tpl_d284707d5d7e,unparsed: cd <arg> && python -c <arg>,ineligible,160,0.221607,3.555556
+1,swe-deepseek-v4-flash,2,tpl_a54d1ba16464,unparsed: cd <arg> && sed -n <arg> <arg>,ineligible,110,0.152355,2.444444
+1,swe-deepseek-v4-flash,3,tpl_5ff2a3948ebb,unparsed: cd <arg> && cat <arg>,ineligible,40,0.055402,0.888889
+1,swe-deepseek-v4-flash,4,tpl_e4d63813ab88,sed -n <arg> <arg>,ineligible,21,0.029086,0.466667
+1,swe-deepseek-v4-flash,5,tpl_a4a9f4bf9111,unparsed: cd <arg> && grep -n <arg> <arg> <arg>,ineligible,17,0.023546,0.377778
+1,swe-deepseek-v4-flash,6,tpl_c75342826a0e,unparsed: cd <arg> && python3 -c <arg>,ineligible,17,0.023546,0.377778
+1,swe-deepseek-v4-flash,7,tpl_ca8dd146010c,unparsed: cd <arg> && grep -n <arg> <arg>,ineligible,15,0.020776,0.333333
+1,swe-deepseek-v4-flash,8,tpl_93e9f2fa921c,unparsed: cd <arg> && python <arg> <arg>,ineligible,13,0.018006,0.288889
+1,swe-deepseek-v4-flash,9,tpl_0aae663ac781,unparsed: cd <arg> && cat <arg> <arg> <arg> <arg>,ineligible,12,0.016620,0.266667
+1,swe-deepseek-v4-flash,10,tpl_85532469cdc7,unparsed: cd <arg> && git <arg> <arg>,ineligible,12,0.016620,0.266667
+1,swe-deepseek-v4-flash,11,tpl_da18908192b3,unparsed: cd <arg> && echo <arg> && cat <arg>,ineligible,11,0.015235,0.244444
+1,swe-deepseek-v4-flash,12,tpl_5f6dda94745e,unparsed: echo <arg> && cat <arg>,ineligible,9,0.012465,0.200000
+1,swe-deepseek-v4-flash,13,tpl_444f3402254d,unparsed: cd <arg> && git <arg> -- <arg> <arg> <arg> && cat <arg>,ineligible,8,0.011080,0.177778
+1,swe-deepseek-v4-flash,14,tpl_5a9a5a7489f6,cat <arg>,ineligible,7,0.009695,0.155556
+1,swe-deepseek-v4-flash,15,tpl_b2cfa3b647e1,grep -n <arg> <arg>,ineligible,7,0.009695,0.155556
+1,swe-deepseek-v4-flash,16,tpl_464510b58c6b,unparsed: cd <arg> && cat -n <arg> | sed -n <arg>,ineligible,7,0.009695,0.155556
+1,swe-deepseek-v4-flash,17,tpl_69e1aaa576a3,unparsed: cd <arg> && git <arg> -- <arg> <arg> <arg>,ineligible,6,0.008310,0.133333
+1,swe-deepseek-v4-flash,18,tpl_bcf2c94a4c66,unparsed: cd <arg> && python -m <arg> <arg> -v <arg> | tail -30,ineligible,6,0.008310,0.133333
+1,swe-deepseek-v4-flash,19,tpl_e0d79ebcb1fa,unparsed: cd <arg> && python -m <arg> <arg> -v <arg> | tail -40,ineligible,5,0.006925,0.111111
+1,swe-deepseek-v4-flash,20,tpl_a9916c40c540,unparsed: cd <arg> && python3 -m <arg> <arg> -x -q <arg> | tail -10,ineligible,5,0.006925,0.111111

@@ -1,0 +1,14 @@
+schema_version,assumption_id,scope,name,value,unit,editable,notes
+1,A01,global,locale_envelope,LC_ALL=C,locale,no,"Non-C locale falls back for the whole pipeline; locale is an assumption, not a count stage"
+1,A02,global,input_profile,single regular NUL-free file >= 8 MiB for parallel,rule,no,"Streamed, multi-file, and NUL inputs may fall back; self-tests cover these paths"
+1,A03,global,wrapper_routing,SHELL=pj-sh routes exact pj-sh -c '<pipeline>' (3 args) only,rule,no,Interactive pj init hooks are separate; pj-sh wrapper overhead is measured
+1,A04,snapshot,trajectory_snapshot_caveat,"n=20 trajectories, 1 model, 1 scaffold, 10 SWE-bench Verified instances",snapshot,no,"Snapshot interval, not a population confidence interval; never pooled with NL2Bash"
+1,A05,global,size_classes,"xs=16 KiB, s=1 MiB, m=16 MiB, l=64 MiB",bytes,no,Slices cut at last newline at or before target; actual bytes and SHA-256 recorded
+1,A06,coding_tasks,vcpu_hour_usd,0.050000,USD per vCPU-hour,yes,Illustrative low/base/high price levers; override with bench_suite calc --vcpu-hour
+1,A07,coding_tasks,vcpus,4,vCPUs,yes,Container vCPU levers; override with --vcpus
+1,A08,coding_tasks,critical_path,0.500000,fraction,yes,Agent wall critical-path factor; override with --critical-path
+1,A09,coding_tasks,base_size_class,s,size class,yes,Base size class; low/high scenarios use xs and m; override with --size
+1,A10,coding_tasks,token_cost_invariance,llm_cost_delta_usd=0 (byte-identical output; token use assumed unchanged),USD,no,No token-cost savings claimed; live token check deferred
+1,A11,pricing,pricing_arms,"pj_serial, pj_j4 only",rule,no,pj_default jobs are host-specific and never used for USD pricing
+1,A12,coding_tasks,fallback_overhead_term,measured fallback overhead x ineligible command count,formula,no,Negative term in replay modeled net savings; CI-includes-zero flag recorded
+1,A13,coding_tasks,live_ab_stop_rule,stop if static-eligible share < 2.0% or median eligible commands per task = 0,rule,no,Exactly 2.0% clears when median > 0; live A/B deferred

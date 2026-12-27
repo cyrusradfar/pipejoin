@@ -1,0 +1,42 @@
+key	value
+schema_version	1
+run_id	docker-20261227T092411Z
+host_id	docker-linux-aarch64
+host_label	Linux aarch64 (docker, linux/arm64)
+is_primary_host	1
+run_kind	docker
+os	Linux
+kernel	6.10.14-linuxkit
+arch	aarch64
+platform	linux/arm64
+emulated	0
+cpu_model	aarch64
+logical_cpus	4
+cgroup_cpu_max	400000 100000
+cgroup_cpuset	0-15
+cgroup_memory_max	4294967296
+image_digest	sha256:d5208c29d510dc73ec1a0cdc7a5c62ac8897230acc8a695f0764676e56208a8e
+base_image_digest	sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+apt_snapshot	https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/ date=2026-12-27
+apt_packages	base-files=13ubuntu10.5;ca-certificates=20261130ubuntu0.24.04.1;coreutils=9.4-3ubuntu6.3;dash=0.5.12-6ubuntu5;gawk=1:5.2.1-2ubuntu0.1;grep=3.11-4build1;gzip=1.12-1ubuntu3.2;libc-bin=2.39-0ubuntu8.14;libc6=2.39-0ubuntu8.14;locales=2.39-0ubuntu8.14;sed=4.9-2ubuntu0.24.04.1;tar=1.35+dfsg-3ubuntu0.5
+packages_lock_sha256	6ea27d7b84002740d34a8b86aca45d56d7d4445407cfff9b171478505d7b867e
+tool_paths	sh=/usr/bin/sh;grep=/usr/bin/grep;cut=/usr/bin/cut;awk=/usr/bin/awk;sort=/usr/bin/sort;uniq=/usr/bin/uniq;wc=/usr/bin/wc;head=/usr/bin/head;tail=/usr/bin/tail;tr=/usr/bin/tr;sed=/usr/bin/sed;jq=/usr/local/bin/jq;gawk=/usr/bin/gawk;dash=/usr/bin/dash
+tool_versions	sh=unknown;grep=grep (GNU grep) 3.11;cut=cut (GNU coreutils) 9.4;awk=GNU Awk 5.2.1, API 3.2, PMA Avon 8-g1, (GNU MPFR 4.2.1, GNU MP 6.3.0);sort=sort (GNU coreutils) 9.4;uniq=uniq (GNU coreutils) 9.4;wc=wc (GNU coreutils) 9.4;head=head (GNU coreutils) 9.4;tail=tail (GNU coreutils) 9.4;tr=tr (GNU coreutils) 9.4;sed=/usr/bin/sed (GNU sed) 4.9;jq=jq-1.7.1;gawk=GNU Awk 5.2.1, API 3.2, PMA Avon 8-g1, (GNU MPFR 4.2.1, GNU MP 6.3.0);dash=unknown
+path_env	/usr/local/bin:/usr/bin:/bin
+shell_path	/usr/bin/sh
+shell_version	unknown
+pj_version	pj 0.1.0
+pj_sha256	8d780c3bbe6d8cf1259938028ddb4d2a98e5471fb2419003fcc89e157a78c77d
+bench_suite_sha256	be84849d4669cd9bd327e2260f30bb767dbf07e2ac2442534d23c62eb463d873
+git_commit	a3569ecc43dd5c019ac31a2209cd962db0dcc95c
+git_dirty	0
+manifest_sha256	1adac076f6c4f712a40ae20f0a7cccb35bec72725a4128546d29a7de08c9b9fb
+runs	7
+warmups	2
+min_claim_runs	5
+bootstrap_seed	0x504a5355495445
+slice_targets	xs=16384;s=1048576;m=16777216;l=67108864
+max_load	8.000000
+host_headline_eligible	1
+started_utc	2026-12-27T09:24:13Z
+finished_utc	2026-12-27T09:25:25Z
