@@ -11,11 +11,11 @@
 | Ticket | Description | Points | Deps | Status | Lint | Tests | Commit | Owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | PJ-001 | Workspace scaffold, lint baseline, justfile | 2 | — | ✅ Done | ✅ | ✅ | 7fb9e51 | — |
-| PJ-002 | CI and release artifact workflow | 2 | PJ-001 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-003 | CLI contract skeleton (`--jobs`, `--explain`) | 1 | PJ-001 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-004 | Pipeline lexer and fallback detection | 3 | PJ-003 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-005 | Typed IR, input-profile lowering, pass framework | 3 | PJ-001 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-006 | Command adapter registry | 2 | PJ-004, PJ-005 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-002 | CI and release artifact workflow | 2 | PJ-001 | ✅ Done | ✅ | ✅ | 14e6c22 | — |
+| PJ-003 | CLI contract skeleton (`--jobs`, `--explain`) | 1 | PJ-001 | ✅ Done | ✅ | ✅ | 374c97a | — |
+| PJ-004 | Pipeline lexer and fallback detection | 3 | PJ-003 | ✅ Done | ✅ | ✅ | 60168c2 | — |
+| PJ-005 | Typed IR, input-profile lowering, pass framework | 3 | PJ-001 | ✅ Done | ✅ | ✅ | 297172c | — |
+| PJ-006 | Command adapter registry | 2 | PJ-004, PJ-005 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-007 | Input, line scanner, buffered output | 3 | PJ-001 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-008 | Fused operator engine and exit semantics | 3 | PJ-005, PJ-007 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-009 | `cat` source and identity | 2 | PJ-006, PJ-007, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
