@@ -12,6 +12,7 @@ The Orchestrator runs the loop; specialists review and implement.
 | `/orchestrate-review <type>` | Inquire / approval gate | documented approvals and blockers |
 | `/orchestrate-execute <initiative>` | Act → Learn → Scan | code, tests, atomic commits, updated burndown |
 | `/orchestrate-release <version>` | Learn / Scan + release gate | `docs/checkpoint/<version>.md`, tag, published artifacts |
+| `/developer-writer <file or text>` | Learn / closeout | clear developer docs, ADRs, release notes, README prose |
 
 Preferred flow: plan → review → execute → release. No code changes outside an approved
 ticket unless the user explicitly directs otherwise.

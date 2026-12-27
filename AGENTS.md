@@ -50,6 +50,7 @@ All planning and execution goes through these commands unless the user explicitl
 2. `/orchestrate-review <requirements|design|implementation|tests>` — documented review and approvals before work proceeds. Record blockers and approvals; approval is a gate, not a formality.
 3. `/orchestrate-execute <initiative>` — ACT → LEARN → SCAN non-stop until every ticket is `Done` or a structural blocker stops you. One ticket = one atomic commit; update the burndown and the todo list in the same beat; run the full gate after each ticket.
 4. `/orchestrate-release <version>` — release gates, write `docs/checkpoint/<version>.md`, tag, and publish. Only after local gates and CI are green.
+5. `/developer-writer <file or text>` — review and rewrite developer-facing content (README, docs, CHANGELOG, rustdoc, CLI help) for clarity and to remove AI writing patterns. Never hand-edit generated reports, exports, or golden fixtures; change the generator and regenerate.
 
 A **structural blocker** is a fact only the user can resolve: missing/unauthenticated tool, destructive action needing confirmation, plan assumption proven false in a way that changes scope/correctness, or user interruption. Lint/test failures, minor path differences, and choices between two reasonable defaults are not blockers — pick the simpler option, document it, and continue.
 
@@ -68,5 +69,5 @@ A **structural blocker** is a fact only the user can resolve: missing/unauthenti
 - `docs/process/` — local SUPER / SPIRALS / workflow doctrine
 - `docs/design/`, `docs/tickets/`, `docs/checkpoint/` — designs, tickets + burndowns, release records
 - `Formula/pipejoin.rb` — in-repo Homebrew formula using published release tarballs and SHA-256 values (update URLs/hashes with each release)
-- `.opencode/command/` — the orchestration slash commands
+- `.opencode/command/` — the orchestration and writing slash commands
 - Workspace crates as listed above once created; do not invent crate boundaries outside the plan.
