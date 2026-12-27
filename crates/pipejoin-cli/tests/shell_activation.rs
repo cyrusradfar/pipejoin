@@ -740,9 +740,74 @@ fn pj_help_lists_new_entry_points() {
         "       pj init zsh|bash|fish\n",
         "       pj-sh -c '<pipeline>'\n",
         "       pj-bash -c '<pipeline>'\n",
+        "Options:\n",
+        "  --jobs N",
+        "  --explain",
+        "  -h, --help",
+        "  -V, --version",
+        "Exit codes:\n",
+        "  0  success\n",
+        "  1  shell-eligible not eligible, runtime error, or pipeline failure\n",
+        "  2  usage error\n",
     ] {
         assert!(help_text.contains(expected), "missing {expected:?}");
     }
+    assert!(
+        !help_text.contains("Try 'pj --help'."),
+        "help must not point to itself: {help_text:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn subcommand_help_exits_zero() {
+    let dir = temp_dir("subhelp");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let cases: &[(&[&str], &[&str])] = &[
+        (
+            &["init", "--help"],
+            &[
+                "Usage: pj init zsh|bash|fish\n",
+                "Print the interactive shell hook",
+                "Exit codes:\n",
+                "  0  success\n",
+                "  2  usage error\n",
+            ],
+        ),
+        (
+            &["init", "-h"],
+            &["Usage: pj init zsh|bash|fish\n", "Exit codes:\n"],
+        ),
+        (
+            &["shell-eligible", "--help"],
+            &[
+                "Usage: pj shell-eligible [--] '<pipeline>'\n",
+                "Print one supported stage command name per line",
+                "Exit codes:\n",
+                "  0  eligible\n",
+                "  1  not eligible\n",
+                "  2  usage error\n",
+            ],
+        ),
+        (
+            &["shell-eligible", "-h"],
+            &[
+                "Usage: pj shell-eligible [--] '<pipeline>'\n",
+                "Exit codes:\n",
+            ],
+        ),
+    ];
+    for (args, expected) in cases {
+        let owned: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let output = run_os(&pj_path(), &owned, &cache, &[], None);
+        assert_eq!(code(&output), 0, "args {args:?}");
+        let text = String::from_utf8(output.stdout).expect("utf8 help");
+        for needle in *expected {
+            assert!(text.contains(needle), "missing {needle:?} in {text:?}");
+        }
+    }
+    assert!(cache_entries(&cache).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -63,10 +63,14 @@ pj init zsh|bash|fish                       Print shell hook code to stdout; exi
 pj shell-eligible [--] '<pipeline>'         Static hook probe: exit 0 + stage commands, else 1.
 pj-sh -c '<pipeline>'                       pj-aware POSIX sh wrapper (argv[0] symlink).
 pj-bash -c '<pipeline>'                     pj-aware bash wrapper (argv[0] symlink).
-pj --help                                   Print usage and exit 0.
+pj --help                                   Print usage, options, exit codes; exit 0.
+pj init --help                              Print init usage and exit 0.
+pj shell-eligible --help                    Print shell-eligible usage and exit 0.
 pj --version                                Print "pj <version>" and exit 0.
 ```
 
+- `pj --help` prints usage, options, and exit codes. `pj init --help` and
+  `pj shell-eligible --help` print subcommand usage and exit 0.
 - The pipeline is exactly one UTF-8 positional argument. Explicit invocation quotes it.
 - `--explain` prints to stdout. Data output stays clean when not explaining.
 - `--jobs N` must be an integer in `1..=256`. `1` forces the serial path. Default is
@@ -684,8 +688,8 @@ and passes: `plan_parallelism(ir, &InputProfile, jobs, thresholds) -> ParallelPl
   sort collection first; the parallel merge starts after collection completes. When
   prefix is empty, sort reads directly from the input source before parallel merge.
 - `awk` sum is deliberately not chunked: changing floating-point addition order can
-  change the `%.6g` result and break byte parity. It stays serial, and its Tier 2 kernel
-  keeps a running accumulator across batches (§3.8).
+  change the formatted result and break byte parity. It stays serial, and its Tier 2
+  kernel keeps a running accumulator across batches (§3.8).
 
 `--explain` prints `Parallel: enabled (jobs=..., prefix=stages A-B|none,
 parallel_sort=stages ...|none, thresholds=...)` or `Parallel: serial (reason=...)` using
@@ -710,8 +714,10 @@ cache:
   reduction. The runtime starts with `0.0` and passes the returned accumulator into the
   next batch, so batching never changes IEEE-754 addition order relative to serial host
   `awk`. An empty slice returns `acc` unchanged.
-- Result is formatted like awk's default `OFMT` (`%.6g`) using the host C formatting
-  path in C locale, verified against host `awk` with differential tests.
+- Result is formatted with host-pinned C-locale formatting verified against host `awk`
+  with differential tests: `%.6g` for fractional values; integral finite values use
+  `%.30g` on macOS (BSD awk) and GNU awk `%.0f` on Linux; Linux non-finite values use
+  `+inf`, `-inf`, `+nan`, or `-nan`.
 - **Artifact cache:** normalized kernel IR + target triple + CPU features + Cranelift
   version are hashed (BLAKE3). Cache path is `~/.cache/pipejoin/<hash>.pjobj` (override
   with `PIPEJOIN_CACHE_DIR` for tests). Store compiled function bytes + metadata

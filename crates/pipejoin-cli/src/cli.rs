@@ -34,8 +34,12 @@ pub enum CliAction {
         /// Shell name: `zsh`, `bash`, or `fish`.
         shell: String,
     },
-    /// Print help.
+    /// Print top-level help.
     Help,
+    /// Print help for `pj init`.
+    InitHelp,
+    /// Print help for `pj shell-eligible`.
+    ShellEligibleHelp,
     /// Print version.
     Version,
 }
@@ -98,8 +102,49 @@ const HELP: &str = concat!(
     "       pj init zsh|bash|fish\n",
     "       pj-sh -c '<pipeline>'\n",
     "       pj-bash -c '<pipeline>'\n",
-    "Try 'pj --help'.\n",
+    "\n",
+    "Options:\n",
+    "  --jobs N        Worker count in 1..=256 (default: available parallelism, capped at 32)\n",
+    "  --explain       Print the plan and exit 0 without executing\n",
+    "  -h, --help      Print help and exit 0\n",
+    "  -V, --version   Print version and exit 0\n",
+    "\n",
+    "Exit codes:\n",
+    "  0  success\n",
+    "  1  shell-eligible not eligible, runtime error, or pipeline failure\n",
+    "  2  usage error\n",
+    "  Running a pipeline returns the pipeline's last-stage exit status.\n",
 );
+
+const INIT_HELP: &str = concat!(
+    "Usage: pj init zsh|bash|fish\n",
+    "\n",
+    "Print the interactive shell hook for zsh, bash (>= 4.0), or fish to stdout.\n",
+    "Never edits rc files.\n",
+    "\n",
+    "Exit codes:\n",
+    "  0  success\n",
+    "  2  usage error\n",
+);
+
+const SHELL_ELIGIBLE_HELP: &str = concat!(
+    "Usage: pj shell-eligible [--] '<pipeline>'\n",
+    "\n",
+    "Print one supported stage command name per line when the pipeline is statically\n",
+    "eligible for shell interception; print nothing and exit 1 otherwise.\n",
+    "\n",
+    "Exit codes:\n",
+    "  0  eligible\n",
+    "  1  not eligible\n",
+    "  2  usage error\n",
+);
+
+fn help_requested(args: &[OsString]) -> bool {
+    let [arg] = args else {
+        return false;
+    };
+    matches!(arg.to_str(), Some("--help" | "-h"))
+}
 
 fn invalid_jobs_text(value: &str) -> String {
     if value.is_empty() {
@@ -125,6 +170,12 @@ fn parse_jobs(value: &OsStr) -> Result<u16, CliError> {
 }
 
 fn parse_init(args: &[OsString]) -> Result<CliOptions, CliError> {
+    if help_requested(args) {
+        return Ok(CliOptions {
+            jobs: None,
+            action: CliAction::InitHelp,
+        });
+    }
     let Some(raw) = args.first() else {
         return Err(CliError::MissingShell);
     };
@@ -146,6 +197,12 @@ fn parse_init(args: &[OsString]) -> Result<CliOptions, CliError> {
 }
 
 fn parse_shell_eligible(args: &[OsString]) -> Result<CliOptions, CliError> {
+    if help_requested(args) {
+        return Ok(CliOptions {
+            jobs: None,
+            action: CliAction::ShellEligibleHelp,
+        });
+    }
     let mut index = 0;
     if args.first().is_some_and(|arg| arg == "--") {
         index = 1;
@@ -198,13 +255,13 @@ pub fn parse_args(args: &[OsString]) -> Result<CliOptions, CliError> {
             continue;
         }
         let text = arg.to_str();
-        if !end_options && text == Some("--help") || text == Some("-h") {
+        if !end_options && matches!(text, Some("--help" | "-h")) {
             return Ok(CliOptions {
                 jobs,
                 action: CliAction::Help,
             });
         }
-        if !end_options && (text == Some("--version") || text == Some("-V")) {
+        if !end_options && matches!(text, Some("--version" | "-V")) {
             return Ok(CliOptions {
                 jobs,
                 action: CliAction::Version,
@@ -259,8 +316,8 @@ pub fn effective_jobs(option: Option<u16>) -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(DEFAULT_JOB_CAP))
 }
 
-fn print_help() {
-    print!("{HELP}");
+fn print_help(text: &str) {
+    print!("{text}");
 }
 
 fn has_unsupported_items(planned: &crate::explain::PlannedPipeline) -> bool {
@@ -376,7 +433,15 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
 fn run_action(options: &CliOptions) -> i32 {
     match &options.action {
         CliAction::Help => {
-            print!("{HELP}");
+            print_help(HELP);
+            0
+        }
+        CliAction::InitHelp => {
+            print_help(INIT_HELP);
+            0
+        }
+        CliAction::ShellEligibleHelp => {
+            print_help(SHELL_ELIGIBLE_HELP);
             0
         }
         CliAction::Version => {
@@ -405,7 +470,6 @@ pub fn run(args: &[OsString]) -> i32 {
         Ok(options) => run_action(&options),
         Err(error) => {
             eprintln!("pj: {error}");
-            let _ = print_help;
             2
         }
     }

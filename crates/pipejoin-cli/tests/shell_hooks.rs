@@ -323,7 +323,7 @@ fn init_usage_errors_exit_two() {
         &["init", "tcsh"],
         &["init", ""],
         &["init", "zsh", "extra"],
-        &["init", "--help"],
+        &["init", "--help", "extra"],
     ];
     for items in cases {
         let args: Vec<OsString> = items.iter().map(OsString::from).collect();
@@ -334,6 +334,30 @@ fn init_usage_errors_exit_two() {
         OsString::from_vec(vec![b'z', b's', b'h', 0xff]),
     ];
     assert_init_usage_error(&non_utf8, &root);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_help_exits_zero_without_touching_home() {
+    let root = temp_dir("init-help");
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("cache")).expect("cache");
+    let before = collect_tree(&root);
+    for items in [&["init", "--help"][..], &["init", "-h"][..]] {
+        let args: Vec<OsString> = items.iter().map(OsString::from).collect();
+        let output = run_pj_env(&args, &home, &[]);
+        assert_eq!(output.status.code(), Some(0), "args {items:?}");
+        let text = String::from_utf8(output.stdout).expect("utf8 help");
+        assert!(
+            text.contains("Usage: pj init zsh|bash|fish\n"),
+            "missing usage in {text:?}"
+        );
+        assert!(
+            text.contains("Exit codes:\n"),
+            "missing exit codes in {text:?}"
+        );
+    }
+    assert_eq!(collect_tree(&root), before, "init help changed files");
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -23,6 +23,20 @@ fn help_and_version_parse() {
         parse_args(&args(&["-V"])).map(|o| o.action),
         Ok(CliAction::Version)
     );
+    for flag in ["--help", "-h"] {
+        assert_eq!(
+            parse_args(&args(&["init", flag])).map(|o| o.action),
+            Ok(CliAction::InitHelp)
+        );
+        assert_eq!(
+            parse_args(&args(&["shell-eligible", flag])).map(|o| o.action),
+            Ok(CliAction::ShellEligibleHelp)
+        );
+    }
+    assert_eq!(
+        parse_args(&args(&["init", "--help", "extra"])),
+        Err(CliError::ExtraArg)
+    );
 }
 
 #[test]
@@ -44,6 +58,16 @@ fn valid_pipeline_forms_parse() {
             explain: false
         }
     );
+    for pipeline in ["-h", "--help"] {
+        let after_dash = parse_args(&args(&["--", pipeline])).expect("dash help text pipeline");
+        assert_eq!(
+            after_dash.action,
+            CliAction::Run {
+                pipeline: pipeline.into(),
+                explain: false
+            }
+        );
+    }
     let jobs = parse_args(&args(&["--jobs", "4", "--explain", "cat a"])).expect("jobs explain");
     assert_eq!(jobs.jobs, Some(4));
     assert_eq!(
@@ -199,6 +223,8 @@ fn init_parse_errors() {
 fn help_and_version_exit_zero() {
     assert_eq!(crate::run(&args(&["--help"])), 0);
     assert_eq!(crate::run(&args(&["--version"])), 0);
+    assert_eq!(crate::run(&args(&["init", "--help"])), 0);
+    assert_eq!(crate::run(&args(&["shell-eligible", "--help"])), 0);
     assert_eq!(crate::run(&args(&["--jobs", "0", "cat"])), 2);
     assert_eq!(crate::run(&args(&["--explain", "cat"])), 0);
 }

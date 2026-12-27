@@ -2,6 +2,14 @@
 
 All notable changes to Pipejoin are recorded here.
 
+## [Unreleased]
+
+### Fixed
+
+- `pj --help` now lists options and exit codes and no longer prints a circular `Try 'pj --help'.` line. `pj init --help` and `pj shell-eligible --help` print subcommand usage and exit 0.
+- `--` now keeps a following `-h` as the pipeline argument instead of triggering help.
+- README and design now describe host-pinned Linux Tier 2 `awk` formatting (GNU awk `%.0f` for integral finite values and `+inf`/`-inf`/`+nan`/`-nan` for non-finite values).
+
 ## [0.1.0] - 2026-12-27
 
 Launch MVP.

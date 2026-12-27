@@ -187,7 +187,7 @@ In a non-C locale, explicit `pj`, hooks, and wrappers delegate the whole origina
 - Chunk-safe prefix stages: fused `grep` (including `-a`), `cut`, `awk` print-field, and `tr` translate/delete. The leading contiguous run of these stages is split into ordered chunks across workers.
 - Serial stages: `jq -r` streams, `tr -s`, `uniq`, `wc -l`, `head`, `tail`, `sed -n`, and `awk` sum. They run after the parallel prefix in order and never reorder bytes.
 - `sort` has a parallel chunk-sort and ordered k-way merge path independent of the prefix, including first-stage sort (`prefix=none`). Sort is in-memory for v0.1.
-- `awk` sum stays serial and uses a running `f64` accumulator across batches so addition order matches serial left-to-right; formatting uses the host C `%.30g`/`%.6g` path in the C locale. Tier 2 kernels compile with Cranelift and cache under `~/.cache/pipejoin/` (or `PIPEJOIN_CACHE_DIR`). JIT failure falls back to host `awk` without failing the pipeline.
+- `awk` sum stays serial and uses a running `f64` accumulator across batches so addition order matches serial left-to-right. Formatting is host-pinned in the C locale: macOS uses BSD awk `%.30g` for integral finite values; Linux uses GNU awk `%.0f` for integral finite values and `+inf`/`-inf`/`+nan`/`-nan` for non-finite values; both use `%.6g` for fractional values. Tier 2 kernels compile with Cranelift and cache under `~/.cache/pipejoin/` (or `PIPEJOIN_CACHE_DIR`). JIT failure falls back to host `awk` without failing the pipeline.
 - `jq -r` value streams are serial Tier 1. A pipeline led by `jq -r` gets no parallel prefix; its JSONL benchmark is reported as a serial fused speedup, not parallel scaling.
 
 ## Agent and subagent workflows
@@ -296,7 +296,7 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 - Fused speedups apply inside the C/POSIX locale envelope. Outside it, pj delegates the whole pipeline to `/bin/sh -c` for host parity.
 - Parallel execution applies only to fully supported pipelines with a single regular NUL-free input of at least 8 MiB. Small, streamed, binary, multiple-file, and fallback inputs run serial.
 - `jq -r` streams stay serial. `sort` is in-memory for v0.1; external sort is a roadmap item.
-- Tier 2 v0.1 has one `awk` numeric-sum form with a running `f64` accumulator; more Tier 2 expressions are roadmap items.
+- Tier 2 v0.1 has one `awk` numeric-sum form with a running `f64` accumulator; more Tier 2 expressions are roadmap items. On Linux, Tier 2 `awk` formatting targets GNU awk; hosts whose `awk` is mawk may differ for extreme integral values and inf/nan.
 - Interactive hooks support zsh 5.x, bash >= 4.0, and fish. MacOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`; absolute `/bin/sh` invocations and multi-command scripts are not intercepted. Hooks and installers never edit rc files.
 - The in-repo Homebrew formula, cargo install from git, and v0.1.0 release artifacts are verified at launch. crates.io publication is post-MVP.
 
