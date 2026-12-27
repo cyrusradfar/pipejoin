@@ -1,0 +1,62 @@
+# AGENTS.md
+
+OpenCode loads this file automatically. This repo is OpenCode-only — there is no `CLAUDE.md`. Keep instructions here and fix the root cause when a rule is violated.
+
+## What this is
+
+**Pipejoin** (`pj`) is a single-binary Rust CLI that parses a Unix pipeline and executes a fused, zero-copy native program, with no external compiler toolchain. Read `docs/init-vision.md` (ADR-0001) before any design or code work — it is the source of truth for architecture, constraints, and success criteria.
+
+Current state: design-only (`docs/init-vision.md`). No Cargo workspace, justfile, or CI exists yet. Do not assume paths or commands that have not landed; the first planning cycle defines the workspace toolchain and records it here.
+
+## Non-negotiable product constraints
+
+- **Distribution:** Rust, one static binary for macOS (`arm64`, `x86_64`) and Linux (`arm64`, `x86_64`) via Homebrew, Cargo, and GitHub Releases.
+- **Crate boundaries:** `pipejoin-syntax` (lexer/parser + flag/AST parsing), `pipejoin-ir` (typed IR + optimization passes), `pipejoin-ops` (Tier 1 streaming operators, one module per command/operator), `pipejoin-jit` (Cranelift lowering + content-addressed cache in `~/.cache/pipejoin/`), `pipejoin-runtime` (buffers, `mmap` I/O, hybrid OS-pipe orchestration, execution driver), `pipejoin-cli` (thin entrypoint, `--explain`, optional shell hooks). Keep the separation; no monolithic dispatch tables.
+- **Three execution tiers:** Tier 1 fused streaming SIMD operators; Tier 2 in-process Cranelift JIT for complex expressions; hybrid OS-pipe fallback for unsupported commands, external binaries, or unimplemented flags. Unsupported input must fall back seamlessly — never fail the user's pipeline.
+- **No external compilers:** never require `gcc`, `clang`, LLVM, or FTLC at build, install, or runtime.
+- **Byte-for-byte parity:** stdout bytes, exit codes, empty inputs, missing trailing newlines, and binary-safe bytes must match GNU/BSD coreutils and `jq`. Any discrepancy is a P0 bug. Differential fuzzing is required for every supported operator; fixed examples alone are not proof.
+- **Extensibility:** a new command = parser adapter + operator/lowering trait; a new optimization = independent IR-to-IR pass. Do not edit the core fusion loop to add a utility.
+- **Observability:** `pj --explain` must report fused stages, forks/pipe copies eliminated, selected tier, and fallback boundaries.
+
+## Code standards (enforced)
+
+- Mandatory: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` with `clippy::all`, `clippy::pedantic`, and selected `clippy::nursery`.
+- Hard cognitive complexity ceiling **< 10** (`cognitive-complexity-threshold = 9` in `clippy.toml`). Decompose into small helpers; never raise the threshold.
+- No `.unwrap()` or `.expect()` in production paths — use explicit error types (`thiserror`) and `?`.
+- Rustdoc required on every public trait and IR definition. Name constants; no magic numbers. No `unsafe` without a justification and safety comment.
+- Zero-copy hot path: operate on borrowed byte slices where semantics allow; minimize per-record allocations.
+
+## SUPER + SPIRALS (mandatory)
+
+Every task follows **SUPER** for code and **SPIRALS** for process. Local doctrine lives in `docs/process/super.md`, `docs/process/spirals.md`, and `docs/process/workflow.md`.
+
+- **SUPER:** Side effects at the edge (mmap/OS pipes/process I/O in `pipejoin-runtime`; IR and passes pure) · Uncoupled logic (crates and operators compose through traits) · Pure & total functions (deterministic; handle empty, binary, and no-trailing-newline inputs) · Explicit data flow (typed IR; no hidden mutable globals) · Replaceable by value (pure IR transforms; cache keys from the normalized AST).
+- **SPIRALS:** Sense → Plan → Inquire → Refine → Act → Learn → Scan.
+
+## Required workflow
+
+All planning and execution goes through these commands unless the user explicitly directs otherwise:
+
+1. `/orchestrate-plan <initiative>` — run SENSE → PLAN → INQUIRE → REFINE non-stop, then write `docs/design/<name>.md`, `docs/tickets/<name>.md`, and `docs/tickets/<name>-burndown.md`. Start only on a clean tree; if dirty, stop and ask the user to commit/stash/discard.
+2. `/orchestrate-review <requirements|design|implementation|tests>` — documented review and approvals before work proceeds. Record blockers and approvals; approval is a gate, not a formality.
+3. `/orchestrate-execute <initiative>` — ACT → LEARN → SCAN non-stop until every ticket is `Done` or a structural blocker stops you. One ticket = one atomic commit; update the burndown and the todo list in the same beat; run the full gate after each ticket.
+4. `/orchestrate-release <version>` — release gates, write `docs/checkpoint/<version>.md`, tag, and publish. Only after local gates and CI are green.
+
+A **structural blocker** is a fact only the user can resolve: missing/unauthenticated tool, destructive action needing confirmation, plan assumption proven false in a way that changes scope/correctness, or user interruption. Lint/test failures, minor path differences, and choices between two reasonable defaults are not blockers — pick the simpler option, document it, and continue.
+
+## Working rules
+
+- No human-time estimates. Use story points and dependency phases; tickets ≤ 3 SP (split larger ones).
+- Before acting: check `git status`, read `docs/init-vision.md` plus relevant design/tickets, and check existing code first. Reuse over rebuild.
+- Test-first per ticket: write the failing test → implement → re-run. Expected gate (once the workspace exists): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Once a `justfile` is added, use its recipes (`just check`, `just test`) instead of raw toolchain calls.
+- Never bypass safety or quality gates. Fix the root cause.
+- Run `date '+%Y-%m-%d'` before writing any date; never guess today's date.
+- Update this file and `docs/` when commands, layout, or constraints land. Delete stale claims.
+
+## Where things live
+
+- `docs/init-vision.md` — vision, architecture, success criteria (source of truth)
+- `docs/process/` — local SUPER / SPIRALS / workflow doctrine
+- `docs/design/`, `docs/tickets/`, `docs/checkpoint/` — designs, tickets + burndowns, release records
+- `.opencode/command/` — the orchestration slash commands
+- Workspace crates as listed above once created; do not invent crate boundaries outside the plan.
