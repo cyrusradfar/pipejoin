@@ -28,7 +28,7 @@
 | PJ-116 | Savings calculator, sensitivity, report integration | 3 | PJ-112, PJ-115 | ✅ Done | ✅ | ✅ | 55c9a65 | — |
 | PJ-117 | Presentation dataset export, data dictionary, chart specs | 3 | PJ-112, PJ-114, PJ-115, PJ-116 | ✅ Done | ✅ | ✅ | a3569ec | — |
 | PJ-118 | Full runs and committed raw/presentation snapshot | 3 | PJ-101..PJ-117 | ✅ Done | ✅ | ✅ | 1dacf76 | — |
-| PJ-119 | Report audit, AC verification, docs closeout, burndown | 2 | PJ-118 | ✅ Done | ✅ | ✅ | pending | — |
+| PJ-119 | Report audit, AC verification, docs closeout, burndown | 2 | PJ-118 | ✅ Done | ✅ | ✅ | 9aabf49 | — |
 | **TOTAL** | | **51 SP** | | | | | | |
 
 ## Milestones
