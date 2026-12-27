@@ -12,6 +12,10 @@
 - Modeled per-1,000-task time/compute/USD range and one-way sensitivity: pending replay and calculator (PJ-115/PJ-116).
 - Live LLM A/B: deferred (`observed` evidence lane).
 
+## How much does this save agents?
+
+_Pending census and calculator inputs (PJ-114/PJ-115/PJ-116). Run `just bench-suite-census`, `just bench-suite-calc`, and pass `--census`/`--calc` (or commit the results directories)._
+
 ## Hosts and run metadata
 
 ### Linux arm64 (docker, linux/arm64) (`docker-linux-arm64`, run `docker-golden`)

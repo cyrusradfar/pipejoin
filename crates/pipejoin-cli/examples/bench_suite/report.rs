@@ -5,8 +5,11 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::calc::{CALC_COLUMNS, SENSITIVITY_COLUMNS, latest_dir_with};
+use crate::census::{FUNNEL_COLUMNS, SNAPSHOT_SOURCE};
 use crate::constants::{ARMS, CACHE_MODES, PRICING_ARMS, SEGMENTS};
-use crate::model::ResultRow;
+use crate::model::{ResultRow, col};
+use crate::tsv::Table;
 use crate::validate::{Dataset, headline_statement, load_datasets};
 
 const NOT_AVAILABLE: &str = "—";
@@ -133,7 +136,338 @@ fn reason_cell(value: &str) -> String {
     }
 }
 
-fn render_bottom_line(out: &mut String, datasets: &[Dataset]) {
+/// Optional census and calculator data rendered into the report.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReportExtras {
+    pub census: Option<CensusSummary>,
+    pub calc: Option<CalcSummary>,
+}
+
+/// Snapshot static-eligible routing share from `census_funnel.tsv`.
+#[derive(Debug, Clone)]
+pub(crate) struct CensusSummary {
+    pub numerator: u64,
+    pub denominator: u64,
+    pub proportion: f64,
+    pub ci_low: Option<f64>,
+    pub ci_high: Option<f64>,
+    pub n_tasks: Option<u64>,
+}
+
+/// Parsed `calc.tsv` and `calc_sensitivity.tsv` tables for the report.
+#[derive(Debug, Clone)]
+pub(crate) struct CalcSummary {
+    pub calc: Table,
+    pub sensitivity: Table,
+}
+
+/// Load the snapshot static-eligible funnel row from a census directory.
+pub(crate) fn load_census_summary(dir: &Path) -> Result<CensusSummary, String> {
+    let path = dir.join("census_funnel.tsv");
+    let text =
+        fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let table = Table::parse(&text)?;
+    table.require_headers(&FUNNEL_COLUMNS)?;
+    for row in &table.rows {
+        if col(&table, row, "source_id")? == SNAPSHOT_SOURCE
+            && col(&table, row, "stage_id")? == "pipeline_static_eligible"
+        {
+            let numerator = col(&table, row, "numerator")?
+                .parse::<u64>()
+                .map_err(|error| format!("invalid numerator: {error}"))?;
+            let denominator = col(&table, row, "denominator")?
+                .parse::<u64>()
+                .map_err(|error| format!("invalid denominator: {error}"))?;
+            let proportion = col(&table, row, "proportion")?
+                .parse::<f64>()
+                .map_err(|error| format!("invalid proportion: {error}"))?;
+            let opt = |name: &str| -> Result<Option<f64>, String> {
+                let raw = col(&table, row, name)?;
+                if raw.is_empty() {
+                    return Ok(None);
+                }
+                raw.parse::<f64>()
+                    .map(Some)
+                    .map_err(|error| format!("invalid {name}: {error}"))
+            };
+            let n_tasks = {
+                let raw = col(&table, row, "n_tasks")?;
+                if raw.is_empty() {
+                    None
+                } else {
+                    Some(
+                        raw.parse::<u64>()
+                            .map_err(|error| format!("invalid n_tasks: {error}"))?,
+                    )
+                }
+            };
+            return Ok(CensusSummary {
+                numerator,
+                denominator,
+                proportion,
+                ci_low: opt("ci_low")?,
+                ci_high: opt("ci_high")?,
+                n_tasks,
+            });
+        }
+    }
+    Err(format!(
+        "census funnel {} has no snapshot static-eligible row",
+        path.display()
+    ))
+}
+
+/// Load `calc.tsv` and `calc_sensitivity.tsv` from a calculator directory.
+pub(crate) fn load_calc_summary(dir: &Path) -> Result<CalcSummary, String> {
+    let calc_path = dir.join("calc.tsv");
+    let calc_text = fs::read_to_string(&calc_path)
+        .map_err(|error| format!("read {}: {error}", calc_path.display()))?;
+    let calc = Table::parse(&calc_text)?;
+    calc.require_headers(&CALC_COLUMNS)?;
+    let sensitivity_path = dir.join("calc_sensitivity.tsv");
+    let sensitivity_text = fs::read_to_string(&sensitivity_path)
+        .map_err(|error| format!("read {}: {error}", sensitivity_path.display()))?;
+    let sensitivity = Table::parse(&sensitivity_text)?;
+    sensitivity.require_headers(&SENSITIVITY_COLUMNS)?;
+    Ok(CalcSummary { calc, sensitivity })
+}
+
+fn census_ci_text(census: &CensusSummary) -> String {
+    match (census.ci_low, census.ci_high) {
+        (Some(low), Some(high)) => {
+            format!("snapshot Wilson 95% interval [{low:.6}, {high:.6}], not a population CI")
+        }
+        _ => "no CI (descriptive)".to_owned(),
+    }
+}
+
+fn measured_headline_summary(calc: &Table) -> Result<String, String> {
+    let per_basis = calc.column("per_basis")?;
+    let metric_col = calc.column("metric")?;
+    let arm_col = calc.column("arm")?;
+    let value_col = calc.column("value")?;
+    let mut parts = Vec::new();
+    for arm in PRICING_ARMS {
+        let mut walls = Vec::new();
+        let mut cpus = Vec::new();
+        for row in &calc.rows {
+            if row.get(per_basis).map(String::as_str) != Some("per_1000_eligible_calls")
+                || row.get(arm_col).map(String::as_str) != Some(arm)
+            {
+                continue;
+            }
+            let metric = row.get(metric_col).map_or("", String::as_str);
+            let raw = row.get(value_col).map_or("", String::as_str);
+            let Ok(value) = raw.parse::<f64>() else {
+                continue;
+            };
+            match metric {
+                "wall_saved_s" => walls.push(value),
+                "cpu_saved_s" => cpus.push(value),
+                _ => {}
+            }
+        }
+        if walls.is_empty() {
+            parts.push(format!("`{arm}`: no measured rows"));
+        } else {
+            parts.push(format!(
+                "`{arm}` median wall saved {:.2} s (CPU {:.2} s) per 1,000 eligible calls",
+                crate::common::median(&walls),
+                crate::common::median(&cpus)
+            ));
+        }
+    }
+    Ok(parts.join("; "))
+}
+
+fn modeled_range_summary(calc: &Table) -> Result<String, String> {
+    let per_basis = calc.column("per_basis")?;
+    let metric_col = calc.column("metric")?;
+    let arm_col = calc.column("arm")?;
+    let scenario_col = calc.column("scenario_id")?;
+    let value_col = calc.column("value")?;
+    let mut parts = Vec::new();
+    for arm in PRICING_ARMS {
+        for metric in ["wall_saved_s", "container_usd"] {
+            let mut values: BTreeMap<&str, f64> = BTreeMap::new();
+            for row in &calc.rows {
+                if row.get(per_basis).map(String::as_str) != Some("per_1000_coding_tasks")
+                    || row.get(arm_col).map(String::as_str) != Some(arm)
+                    || row.get(metric_col).map(String::as_str) != Some(metric)
+                {
+                    continue;
+                }
+                let scenario = row.get(scenario_col).map_or("", String::as_str);
+                let raw = row.get(value_col).map_or("", String::as_str);
+                if let Ok(value) = raw.parse::<f64>() {
+                    values.insert(
+                        match scenario {
+                            "low" => "low",
+                            "base" => "base",
+                            "high" => "high",
+                            _ => continue,
+                        },
+                        value,
+                    );
+                }
+            }
+            if let (Some(low), Some(base), Some(high)) =
+                (values.get("low"), values.get("base"), values.get("high"))
+            {
+                let unit = if metric == "container_usd" {
+                    "USD"
+                } else {
+                    "s"
+                };
+                parts.push(format!(
+                    "`{arm}` {metric} low/base/high = {low:.4}/{base:.4}/{high:.4} {unit}"
+                ));
+            }
+        }
+    }
+    Ok(parts.join("; "))
+}
+
+fn render_savings_section(out: &mut String, extras: &ReportExtras) -> Result<(), String> {
+    out.push_str("## How much does this save agents?\n\n");
+    if extras.census.is_none() && extras.calc.is_none() {
+        out.push_str("_Pending census and calculator inputs (PJ-114/PJ-115/PJ-116). Run `just bench-suite-census`, `just bench-suite-calc`, and pass `--census`/`--calc` (or commit the results directories)._\n\n");
+        return Ok(());
+    }
+    let Some(calc_summary) = &extras.calc else {
+        out.push_str("_No calculator inputs supplied (`--calc`)._\n\n");
+        if let Some(census) = &extras.census {
+            let _ = writeln!(
+                out,
+                "**Measured — snapshot routing share** (`evidence_class=measured`, snapshot interval): static-eligible share {:.6} ({}/{} commands); {}; n_tasks={}.\n",
+                census.proportion,
+                census.numerator,
+                census.denominator,
+                census_ci_text(census),
+                census
+                    .n_tasks
+                    .map_or_else(|| NOT_AVAILABLE.to_owned(), |value| value.to_string())
+            );
+        }
+        return Ok(());
+    };
+    out.push_str("**Measured — seconds saved per 1,000 eligible pipeline calls** (`evidence_class=measured`, per host/segment/size; never pooled):\n\n");
+    out.push_str("| Arm | Segment | Size | Metric | Value | Unit |\n| --- | --- | --- | --- | ---: | --- |\n");
+    for row in &calc_summary.calc.rows {
+        if col(&calc_summary.calc, row, "per_basis")? != "per_1000_eligible_calls" {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {} |",
+            col(&calc_summary.calc, row, "arm")?,
+            col(&calc_summary.calc, row, "scope")?,
+            col(&calc_summary.calc, row, "size_class")?,
+            col(&calc_summary.calc, row, "metric")?,
+            col(&calc_summary.calc, row, "value")?,
+            col(&calc_summary.calc, row, "unit")?
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nHeadline measured: {}.\n",
+        measured_headline_summary(&calc_summary.calc)?
+    );
+    out.push_str(
+        "**Measured — snapshot routing share** (`evidence_class=measured`, snapshot interval):\n\n",
+    );
+    match &extras.census {
+        Some(census) => {
+            let _ = writeln!(
+                out,
+                "- Static-eligible share of extracted commands: {:.6} ({}/{} commands); {}; n_tasks={}. Snapshot caveat: 20 trajectories, 1 model, 1 scaffold, 10 SWE-bench Verified instances — not a population estimate. `LC_ALL=C` is required; non-C locale falls back and is not folded into the counts.\n",
+                census.proportion,
+                census.numerator,
+                census.denominator,
+                census_ci_text(census),
+                census
+                    .n_tasks
+                    .map_or_else(|| NOT_AVAILABLE.to_owned(), |value| value.to_string())
+            );
+        }
+        None => out.push_str("- Pending census (PJ-114).\n\n"),
+    }
+    out.push_str("**Modeled — per 1,000 coding tasks** (`evidence_class=modeled`, not headline, no observed rows):\n\n");
+    out.push_str("| Arm | Scenario | Size | vCPU-hour USD | vCPUs | Critical path | Metric | Value | Unit |\n| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |\n");
+    let mut base_assumptions: Option<(String, String, String, String)> = None;
+    for row in &calc_summary.calc.rows {
+        if col(&calc_summary.calc, row, "per_basis")? != "per_1000_coding_tasks" {
+            continue;
+        }
+        let scenario = col(&calc_summary.calc, row, "scenario_id")?;
+        let vcpu_hour = col(&calc_summary.calc, row, "vcpu_hour_usd")?;
+        let vcpus = col(&calc_summary.calc, row, "vcpus")?;
+        let critical_path = col(&calc_summary.calc, row, "critical_path")?;
+        let size = col(&calc_summary.calc, row, "size_class")?;
+        if scenario == "base" && base_assumptions.is_none() {
+            base_assumptions = Some((
+                vcpu_hour.to_owned(),
+                vcpus.to_owned(),
+                critical_path.to_owned(),
+                size.to_owned(),
+            ));
+        }
+        let _ = writeln!(
+            out,
+            "| {} | {scenario} | {size} | {vcpu_hour} | {vcpus} | {critical_path} | {} | {} | {} |",
+            col(&calc_summary.calc, row, "arm")?,
+            col(&calc_summary.calc, row, "metric")?,
+            col(&calc_summary.calc, row, "value")?,
+            col(&calc_summary.calc, row, "unit")?
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nHeadline modeled range: {}.\n",
+        modeled_range_summary(&calc_summary.calc)?
+    );
+    out.push_str("**Formula (`calc_v1`):**\n\n");
+    out.push_str(
+        "- `wall_saved_s` (per 1,000 tasks) = replay mean net wall saved seconds per task × 1000\n",
+    );
+    out.push_str("- `agent_wall_saved_s` = `wall_saved_s` × `critical_path`\n");
+    out.push_str("- `container_vcpu_saved_s` = `wall_saved_s` × `critical_path` × `vcpus`\n");
+    out.push_str("- `container_usd` = `container_vcpu_saved_s` × `vcpu_hour_usd` / 3600\n");
+    out.push_str("- `shared_cpu_usd` = `cpu_saved_s` × `vcpu_hour_usd` / 3600 (may be negative)\n");
+    out.push_str("- `llm_cost_delta_usd` = 0 (assumption: `pj` output is byte-identical so token use is assumed unchanged; live token check deferred; no token-cost savings claimed)\n\n");
+    if let Some((vcpu_hour, vcpus, critical_path, size)) = base_assumptions {
+        let _ = writeln!(
+            out,
+            "**Assumptions:** base inputs `vcpu_hour_usd={vcpu_hour}`, `vcpus={vcpus}`, `critical_path={critical_path}`, `size={size}`; all lever values are recorded per row (low/base/high scenarios). Only `pj_serial` and `pj_j4` enter pricing; `pj_default` is host-specific and never priced. Replay net savings include measured fallback overhead × ineligible commands. Snapshot routing share uses n=20 trajectories (one model, one scaffold).\n"
+        );
+    }
+    out.push_str("**One-way sensitivity (tornado data, other levers at base):**\n\n");
+    out.push_str("| Arm | Lever | Low input | Base input | High input | Metric | Low | Base | High | Unit |\n| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |\n");
+    for row in &calc_summary.sensitivity.rows {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            col(&calc_summary.sensitivity, row, "arm")?,
+            col(&calc_summary.sensitivity, row, "lever")?,
+            col(&calc_summary.sensitivity, row, "low_input")?,
+            col(&calc_summary.sensitivity, row, "base_input")?,
+            col(&calc_summary.sensitivity, row, "high_input")?,
+            col(&calc_summary.sensitivity, row, "metric")?,
+            col(&calc_summary.sensitivity, row, "low_value")?,
+            col(&calc_summary.sensitivity, row, "base_value")?,
+            col(&calc_summary.sensitivity, row, "high_value")?,
+            col(&calc_summary.sensitivity, row, "unit")?
+        );
+    }
+    out.push('\n');
+    Ok(())
+}
+
+fn render_bottom_line(
+    out: &mut String,
+    datasets: &[Dataset],
+    extras: &ReportExtras,
+) -> Result<(), String> {
     out.push_str("## Bottom line\n\n");
     out.push_str("**Measured (`evidence_class=measured`, per host, never pooled):**\n");
     for dataset in datasets {
@@ -158,9 +492,34 @@ fn render_bottom_line(out: &mut String, datasets: &[Dataset]) {
         );
     }
     out.push_str("\n**Modeled (`evidence_class=modeled`, coding-agent lane):**\n");
-    out.push_str("- Routing share from the pinned NL2Bash corpus and SWE-bench trajectory snapshot: pending census (PJ-114).\n");
-    out.push_str("- Modeled per-1,000-task time/compute/USD range and one-way sensitivity: pending replay and calculator (PJ-115/PJ-116).\n");
+    match &extras.census {
+        Some(census) => {
+            let _ = writeln!(
+                out,
+                "- Routing share from the pinned NL2Bash corpus and SWE-bench trajectory snapshot: static-eligible share {:.6} ({}/{} commands); {}; n_tasks={} (20 trajectories, 1 model, 1 scaffold; `LC_ALL=C` required).",
+                census.proportion,
+                census.numerator,
+                census.denominator,
+                census_ci_text(census),
+                census.n_tasks.map_or_else(|| NOT_AVAILABLE.to_owned(), |value| value.to_string())
+            );
+        }
+        None => out.push_str("- Routing share from the pinned NL2Bash corpus and SWE-bench trajectory snapshot: pending census (PJ-114).\n"),
+    }
+    match &extras.calc {
+        Some(calc_summary) => {
+            let range = modeled_range_summary(&calc_summary.calc)?;
+            if range.is_empty() {
+                out.push_str("- Modeled per-1,000-task time/compute/USD range: pending replay aggregates.\n");
+            } else {
+                let _ = writeln!(out, "- Modeled per-1,000-task range (`evidence_class=modeled`): {range}.");
+            }
+            out.push_str("- One-way sensitivity: see \"How much does this save agents?\".\n");
+        }
+        None => out.push_str("- Modeled per-1,000-task time/compute/USD range and one-way sensitivity: pending replay and calculator (PJ-115/PJ-116).\n"),
+    }
     out.push_str("- Live LLM A/B: deferred (`observed` evidence lane).\n\n");
+    Ok(())
 }
 
 fn render_hosts(out: &mut String, datasets: &[Dataset]) {
@@ -631,7 +990,11 @@ fn render_raw_links(out: &mut String, datasets: &[Dataset], out_path: &Path) {
 }
 
 /// Render the deterministic Markdown report for validated datasets.
-pub(crate) fn render_report(datasets: &[Dataset], out_path: &Path) -> String {
+pub(crate) fn render_report(
+    datasets: &[Dataset],
+    out_path: &Path,
+    extras: &ReportExtras,
+) -> Result<String, String> {
     let mut ordered = datasets.to_vec();
     ordered.sort_by(|left, right| {
         let left_key = (u8::from(!left.is_primary()), left.host_id().to_owned());
@@ -646,7 +1009,8 @@ pub(crate) fn render_report(datasets: &[Dataset], out_path: &Path) -> String {
         "*Deterministic output from `bench_suite report` over {} validated run dataset(s) using the shared validated model. Raw samples, hashes, and environment metadata are linked under Raw inputs.*\n",
         datasets.len()
     );
-    render_bottom_line(&mut out, datasets);
+    render_bottom_line(&mut out, datasets, extras)?;
+    render_savings_section(&mut out, extras)?;
     render_hosts(&mut out, datasets);
     render_measured(&mut out, datasets);
     render_fallback(&mut out, datasets);
@@ -655,7 +1019,7 @@ pub(crate) fn render_report(datasets: &[Dataset], out_path: &Path) -> String {
     render_method(&mut out, datasets);
     render_guardrails(&mut out);
     render_raw_links(&mut out, datasets, out_path);
-    out
+    Ok(out)
 }
 
 /// Write the report or verify committed output against regenerated content.
@@ -720,13 +1084,22 @@ pub(crate) fn default_result_dirs(root: &Path) -> Result<Vec<PathBuf>, String> {
     ))
 }
 
-fn parse_arguments(
-    args: &[String],
-) -> Result<(PathBuf, Vec<PathBuf>, Option<PathBuf>, bool), String> {
+struct ReportArgs {
+    root: PathBuf,
+    inputs: Vec<PathBuf>,
+    out: Option<PathBuf>,
+    check: bool,
+    census: Option<PathBuf>,
+    calc: Option<PathBuf>,
+}
+
+fn parse_arguments(args: &[String]) -> Result<ReportArgs, String> {
     let mut root = std::env::current_dir().map_err(|error| format!("cwd: {error}"))?;
     let mut inputs = Vec::new();
     let mut out = None;
     let mut check = false;
+    let mut census = None;
+    let mut calc = None;
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -753,28 +1126,76 @@ fn parse_arguments(
                         .ok_or_else(|| "missing value for --out".to_owned())?,
                 ));
             }
+            "--census" => {
+                index += 1;
+                census = Some(PathBuf::from(
+                    args.get(index)
+                        .ok_or_else(|| "missing value for --census".to_owned())?,
+                ));
+            }
+            "--calc" => {
+                index += 1;
+                calc = Some(PathBuf::from(
+                    args.get(index)
+                        .ok_or_else(|| "missing value for --calc".to_owned())?,
+                ));
+            }
             "--check" => check = true,
             other => return Err(format!("report: unknown argument {other:?}")),
         }
         index += 1;
     }
-    Ok((root, inputs, out, check))
+    Ok(ReportArgs {
+        root,
+        inputs,
+        out,
+        check,
+        census,
+        calc,
+    })
+}
+
+fn load_extras(
+    root: &Path,
+    census: Option<PathBuf>,
+    calc: Option<PathBuf>,
+) -> Result<ReportExtras, String> {
+    let census_dir = census.or_else(|| {
+        latest_dir_with(
+            root,
+            "census-",
+            &[
+                "census_funnel.tsv",
+                "census_per_task.tsv",
+                "census_templates.tsv",
+            ],
+        )
+    });
+    let calc_dir =
+        calc.or_else(|| latest_dir_with(root, "calc-", &["calc.tsv", "calc_sensitivity.tsv"]));
+    Ok(ReportExtras {
+        census: census_dir.as_deref().map(load_census_summary).transpose()?,
+        calc: calc_dir.as_deref().map(load_calc_summary).transpose()?,
+    })
 }
 
 /// Entry point for `bench_suite report`.
 pub(crate) fn run_report(args: &[String]) -> Result<(), String> {
-    let (root, inputs, out, check) = parse_arguments(args)?;
-    let out_path = out.unwrap_or_else(|| root.join("docs/reports/benchmark-suite.md"));
-    let input_dirs = if inputs.is_empty() {
-        default_result_dirs(&root)?
+    let parsed = parse_arguments(args)?;
+    let out_path = parsed
+        .out
+        .unwrap_or_else(|| parsed.root.join("docs/reports/benchmark-suite.md"));
+    let input_dirs = if parsed.inputs.is_empty() {
+        default_result_dirs(&parsed.root)?
     } else {
-        inputs
+        parsed.inputs
     };
+    let extras = load_extras(&parsed.root, parsed.census, parsed.calc)?;
     let datasets = load_datasets(&input_dirs)?;
-    let content = render_report(&datasets, &out_path);
-    write_report(&out_path, &content, check)?;
+    let content = render_report(&datasets, &out_path, &extras)?;
+    write_report(&out_path, &content, parsed.check)?;
     let row_count: usize = datasets.iter().map(|dataset| dataset.results.len()).sum();
-    if check {
+    if parsed.check {
         println!(
             "bench_suite report: up to date ({}, {} hosts, {row_count} rows)",
             out_path.display(),
@@ -795,6 +1216,13 @@ mod tests {
     use super::*;
     use crate::constants::SCHEMA_VERSION;
     use crate::model::Meta;
+
+    fn render_ok(datasets: &[Dataset], out_path: &Path) -> String {
+        match render_report(datasets, out_path, &ReportExtras::default()) {
+            Ok(report) => report,
+            Err(error) => panic!("render failed: {error}"),
+        }
+    }
 
     fn fixture_meta() -> Meta {
         let mut meta = Meta::new();
@@ -1035,13 +1463,241 @@ mod tests {
         meta
     }
 
+    fn make_row(columns: &[&str], values: &[(&str, &str)]) -> Vec<String> {
+        let mut row = vec![String::new(); columns.len()];
+        for (name, value) in values {
+            let index = columns
+                .iter()
+                .position(|column| column == name)
+                .unwrap_or_else(|| panic!("missing column {name}"));
+            row[index] = (*value).to_owned();
+        }
+        row
+    }
+
+    #[test]
+    fn report_savings_section_integrates_census_and_calculator() {
+        let calc_rows = vec![
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_eligible_calls"),
+                    ("scope", "search_extraction"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("metric", "wall_saved_s"),
+                    ("value", "12.500000"),
+                    ("unit", "s"),
+                    ("evidence_class", "measured"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_eligible_calls"),
+                    ("scope", "search_extraction"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("metric", "cpu_saved_s"),
+                    ("value", "4.000000"),
+                    ("unit", "s"),
+                    ("evidence_class", "measured"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("scenario_id", "base"),
+                    ("vcpu_hour_usd", "0.050000"),
+                    ("vcpus", "4"),
+                    ("critical_path", "0.500000"),
+                    ("metric", "wall_saved_s"),
+                    ("value", "-8.430000"),
+                    ("unit", "s"),
+                    ("evidence_class", "modeled"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("scenario_id", "low"),
+                    ("vcpu_hour_usd", "0.020000"),
+                    ("vcpus", "2"),
+                    ("critical_path", "0.250000"),
+                    ("metric", "container_usd"),
+                    ("value", "-0.000012"),
+                    ("unit", "USD"),
+                    ("evidence_class", "modeled"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("scenario_id", "base"),
+                    ("vcpu_hour_usd", "0.050000"),
+                    ("vcpus", "4"),
+                    ("critical_path", "0.500000"),
+                    ("metric", "container_usd"),
+                    ("value", "-0.000023"),
+                    ("unit", "USD"),
+                    ("evidence_class", "modeled"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("scenario_id", "high"),
+                    ("vcpu_hour_usd", "0.100000"),
+                    ("vcpus", "8"),
+                    ("critical_path", "1.000000"),
+                    ("metric", "container_usd"),
+                    ("value", "-0.000093"),
+                    ("unit", "USD"),
+                    ("evidence_class", "modeled"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "s"),
+                    ("scenario_id", "base"),
+                    ("vcpu_hour_usd", "0.050000"),
+                    ("vcpus", "4"),
+                    ("critical_path", "0.500000"),
+                    ("metric", "llm_cost_delta_usd"),
+                    ("value", "0.000000"),
+                    ("unit", "USD"),
+                    ("evidence_class", "modeled"),
+                    ("notes", "no token-cost savings claimed"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "xs"),
+                    ("scenario_id", "low"),
+                    ("metric", "wall_saved_s"),
+                    ("value", "-8.430000"),
+                    ("unit", "s"),
+                    ("evidence_class", "modeled"),
+                ],
+            ),
+            make_row(
+                &CALC_COLUMNS,
+                &[
+                    ("per_basis", "per_1000_coding_tasks"),
+                    ("scope", "coding_tasks"),
+                    ("arm", "pj_serial"),
+                    ("size_class", "m"),
+                    ("scenario_id", "high"),
+                    ("metric", "wall_saved_s"),
+                    ("value", "-8.430000"),
+                    ("unit", "s"),
+                    ("evidence_class", "modeled"),
+                ],
+            ),
+        ];
+        let sensitivity_rows = vec![make_row(
+            &SENSITIVITY_COLUMNS,
+            &[
+                ("arm", "pj_serial"),
+                ("lever", "vcpu_hour_usd"),
+                ("low_input", "0.020000"),
+                ("base_input", "0.050000"),
+                ("high_input", "0.100000"),
+                ("metric", "container_usd"),
+                ("low_value", "-0.000009"),
+                ("base_value", "-0.000023"),
+                ("high_value", "-0.000047"),
+                ("unit", "USD"),
+                ("per_basis", "per_1000_coding_tasks"),
+                ("evidence_class", "modeled"),
+            ],
+        )];
+        let calc_headers: Vec<String> = CALC_COLUMNS.iter().map(|c| (*c).to_owned()).collect();
+        let sens_headers: Vec<String> = SENSITIVITY_COLUMNS
+            .iter()
+            .map(|c| (*c).to_owned())
+            .collect();
+        let extras = ReportExtras {
+            census: Some(CensusSummary {
+                numerator: 0,
+                denominator: 722,
+                proportion: 0.0,
+                ci_low: Some(0.0),
+                ci_high: Some(0.005293),
+                n_tasks: Some(20),
+            }),
+            calc: Some(CalcSummary {
+                calc: Table {
+                    headers: calc_headers,
+                    rows: calc_rows,
+                },
+                sensitivity: Table {
+                    headers: sens_headers,
+                    rows: sensitivity_rows,
+                },
+            }),
+        };
+        let out_path = Path::new("/repo/docs/reports/benchmark-suite.md");
+        let report = match render_report(&[golden_dataset()], out_path, &extras) {
+            Ok(report) => report,
+            Err(error) => panic!("render failed: {error}"),
+        };
+        assert!(report.contains("## How much does this save agents?"));
+        assert!(report.contains("static-eligible share 0.000000 (0/722 commands)"));
+        assert!(report.contains("snapshot Wilson 95% interval [0.000000, 0.005293]"));
+        assert!(report.contains(
+            "`pj_serial` median wall saved 12.50 s (CPU 4.00 s) per 1,000 eligible calls"
+        ));
+        assert!(
+            report.contains("`pj_serial` wall_saved_s low/base/high = -8.4300/-8.4300/-8.4300 s")
+        );
+        assert!(
+            report
+                .contains("`pj_serial` container_usd low/base/high = -0.0000/-0.0000/-0.0001 USD")
+        );
+        assert!(report.contains("**Formula (`calc_v1`):**"));
+        assert!(report.contains("`llm_cost_delta_usd` = 0"));
+        assert!(report.contains("no token-cost savings claimed"));
+        assert!(report.contains("`pj_default` is host-specific and never priced"));
+        assert!(report.contains("**One-way sensitivity"));
+        assert!(report.contains(
+            "| pj_serial | vcpu_hour_usd | 0.020000 | 0.050000 | 0.100000 | container_usd |"
+        ));
+        assert!(!report.contains("Pending census"));
+        assert!(!report.contains("pending replay and calculator"));
+    }
+
     #[test]
     fn golden_fixture_report_matches_checked_in_golden() {
         let dataset = golden_dataset();
         let out_path = Path::new("/repo/docs/reports/benchmark-suite.md");
-        let report = render_report(std::slice::from_ref(&dataset), out_path);
+        let report = render_ok(std::slice::from_ref(&dataset), out_path);
         assert_eq!(report, include_str!("report_golden.md"));
-        assert_eq!(report, render_report(&[dataset], out_path));
+        assert_eq!(report, render_ok(&[dataset], out_path));
     }
 
     #[test]
@@ -1053,7 +1709,7 @@ mod tests {
         serial.wall_ratio_ci_low = Some(0.9);
         serial.wall_ratio_ci_high = Some(1.1);
         dataset.results = vec![shell, serial];
-        let report = render_report(
+        let report = render_ok(
             &[dataset],
             Path::new("/repo/docs/reports/benchmark-suite.md"),
         );
@@ -1100,10 +1756,10 @@ mod tests {
         assert_eq!(ordered[1].host_id(), "local-host");
         assert!(!ordered[1].is_primary());
         let out = Path::new("/repo/docs/reports/benchmark-suite.md");
-        let first = render_report(&ordered, out);
+        let first = render_ok(&ordered, out);
         let mut shuffled = ordered.clone();
         shuffled.reverse();
-        assert_eq!(render_report(&shuffled, out), first);
+        assert_eq!(render_ok(&shuffled, out), first);
         assert!(first.contains("### docker-host (`docker-host`)"));
         assert!(first.contains("### local-host (`local-host`)"));
         assert!(!first.contains("duplicate host_id"));
@@ -1128,7 +1784,7 @@ mod tests {
     fn pricing_arms_exclude_default_jobs() {
         assert!(!PRICING_ARMS.contains(&"pj_default"));
         assert_eq!(PRICING_ARMS, ["pj_serial", "pj_j4"]);
-        let report = render_report(
+        let report = render_ok(
             &[golden_dataset()],
             Path::new("/repo/docs/reports/benchmark-suite.md"),
         );
@@ -1165,11 +1821,12 @@ mod tests {
             "--check".to_owned(),
         ]);
         match parsed {
-            Ok((root, inputs, out, check)) => {
-                assert_eq!(root, PathBuf::from("/repo"));
-                assert_eq!(inputs.len(), 2);
-                assert_eq!(out, Some(PathBuf::from("docs/reports/r.md")));
-                assert!(check);
+            Ok(args) => {
+                assert_eq!(args.root, PathBuf::from("/repo"));
+                assert_eq!(args.inputs.len(), 2);
+                assert_eq!(args.out, Some(PathBuf::from("docs/reports/r.md")));
+                assert!(args.check);
+                assert!(args.census.is_none() && args.calc.is_none());
             }
             Err(error) => panic!("parse failed: {error}"),
         }

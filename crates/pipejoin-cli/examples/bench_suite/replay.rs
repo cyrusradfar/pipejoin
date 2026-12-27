@@ -1551,7 +1551,7 @@ mod tests {
         let mut wrong = BTreeMap::new();
         wrong.insert("t1".to_owned(), (2, 0));
         assert!(reconcile_per_task(&tasks, &wrong, &registry).is_err());
-        let mut missing = BTreeMap::new();
+        let missing = BTreeMap::new();
         assert!(reconcile_per_task(&tasks, &missing, &registry).is_err());
     }
 

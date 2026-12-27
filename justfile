@@ -72,6 +72,10 @@ bench-suite-replay:
     cargo build --release --locked -p pipejoin-cli --example bench_suite
     ./scripts/bench-suite.sh replay
 
+bench-suite-calc:
+    cargo build --release --locked -p pipejoin-cli --example bench_suite
+    ./scripts/bench-suite.sh calc
+
 demo:
     cargo build --release --locked
     ./scripts/demo.sh

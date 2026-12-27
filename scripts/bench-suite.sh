@@ -13,7 +13,7 @@ fi
 
 helper=target/release/examples/bench_suite
 case "$cmd" in
-  selftest|hash|verify-sha256|verify-file|cut-lines|slice|report|census|replay)
+  selftest|hash|verify-sha256|verify-file|cut-lines|slice|report|census|replay|calc)
     ;;
   smoke|run)
     pj=${PJ_SUITE_PJ:-target/release/pj}
@@ -23,7 +23,7 @@ case "$cmd" in
     fi
     ;;
   *)
-    echo "usage: scripts/bench-suite.sh <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report|census|replay> [flags]" >&2
+    echo "usage: scripts/bench-suite.sh <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report|census|replay|calc> [flags]" >&2
     exit 2
     ;;
 esac
@@ -44,6 +44,9 @@ case "$cmd" in
     ;;
   replay)
     exec "./$helper" replay --root "$root" "$@"
+    ;;
+  calc)
+    exec "./$helper" calc --root "$root" "$@"
     ;;
   smoke|run)
     exec "./$helper" "$cmd" --root "$root" --pj "$pj" "$@"

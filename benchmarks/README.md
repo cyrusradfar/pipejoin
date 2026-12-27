@@ -127,6 +127,7 @@ just bench-suite-docker      # full Linux Docker lane (primary host), raw result
 just bench-suite-docker --smoke
 just bench-suite-census       # static routing census from pinned NL2Bash + SWE trajectories
 just bench-suite-replay       # command-mix replay -> modeled per-task savings
+just bench-suite-calc         # measured per-1,000-call + modeled per-1,000-task calculator + sensitivity
 just bench-suite-report --inputs <result dirs...> --out docs/reports/benchmark-suite.md
 just bench-suite-report --check
 ```
@@ -259,6 +260,45 @@ fallback overhead from fallback rows/samples (paired per-round
   rule (stop when static-eligible share < 2.0% or median eligible commands per
   task is 0; exactly 2.0% clears when median > 0). No `observed` rows are
   produced. The fallback overhead CI-includes-zero flag is recorded per row.
+
+### Savings calculator and report integration
+
+`just bench-suite-calc` (or `./scripts/bench-suite.sh calc [--vcpu-hour LOW BASE HIGH]
+[--vcpus LOW BASE HIGH] [--critical-path LOW BASE HIGH] [--size xs|s|m]
+[--replay DIR] [--census DIR] [--inputs DIRS...] [--out DIR]`) reads raw
+measured results, the latest `replay-*` and `census-*` directories, and writes
+`benchmarks/results/calc-<date>/calc.tsv` and `calc_sensitivity.tsv`
+(`formula_version=calc_v1`). Defaults: vCPU-hour USD `0.02/0.05/0.10`, vCPUs
+`2/4/8`, critical path `0.25/0.5/1.0`, size `s` (low/base/high scenarios map
+sizes `xs`, `--size`, `m`).
+
+- Measured `per_1000_eligible_calls` rows (evidence `measured`): per
+  segment × size × arm, median `(shell - arm)` delta across headline cases;
+  delta ms per call numerically equals seconds saved per 1,000 calls
+  (`wall_saved_s`, `cpu_saved_s`).
+- Modeled `per_1000_coding_tasks` rows (evidence `modeled`, never headline):
+  from replay mean net per-task savings × 1000. Formulas:
+  `agent_wall_saved_s = wall_saved_s × critical_path`;
+  `container_vcpu_saved_s = wall_saved_s × critical_path × vcpus`;
+  `container_usd = container_vcpu_saved_s × vcpu_hour_usd / 3600`;
+  `shared_cpu_usd = cpu_saved_s × vcpu_hour_usd / 3600` (may be negative);
+  `llm_cost_delta_usd = 0` (byte-identical output assumption; token use
+  assumed unchanged; live token check deferred; no token-cost savings
+  claimed). Only `pj_serial` and `pj_j4` enter pricing; `pj_default` is
+  rejected in pricing inputs. Zero eligible → zero; `critical_path=0` zeroes
+  agent wall and container cost; non-finite inputs/outputs are rejected.
+- Sensitivity rows give one-way low/base/high values for each lever
+  (`vcpu_hour_usd`, `vcpus`, `critical_path`, `size_class`) per arm and metric
+  (`container_usd`, `wall_saved_s`) with all other levers at base.
+
+`bench_suite report` accepts optional `--census DIR` and `--calc DIR` (defaults
+to the latest matching directories under `benchmarks/results/`) and renders the
+"How much does this save agents?" section: measured seconds saved per 1,000
+eligible calls, snapshot static-eligible routing share with its snapshot
+interval, modeled per-1,000-task table and low/base/high range, formula,
+assumptions, one-way sensitivity table, and explicit Measured vs Modeled
+labels. Without census/calc inputs the section shows pending placeholders.
+`--check` still regenerates and fails on drift.
 
 ### Adding a case
 
