@@ -54,7 +54,7 @@ jobs:
         run: |
           rustc --version; cargo --version; just --version; jq --version
           zsh --version; fish --version; /bin/bash --version | head -1; bash --version | head -1
-          sh --version 2>&1 || true
+          awk --version 2>&1 | head -1 || true; sh --version 2>&1 || true
           uname -a
       - name: Verify
         env:

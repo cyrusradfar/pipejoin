@@ -38,9 +38,15 @@ fn field_slice(bytes: &[u8], wanted: usize) -> &[u8] {
 
 fn format_awk_number(value: f64) -> Result<String, OperatorError> {
     let integral = value.is_finite() && value.fract() == 0.0;
-    // Host awk prints exact integral doubles with 30 significant digits and uses
-    // OFMT (default `%.6g`) for fractional values.
-    let format: &[u8] = if integral { b"%.30g\0" } else { b"%.6g\0" };
+    // Host-pinned awk formatting: BSD awk prints exact integral doubles with 30
+    // significant digits; GNU awk expands them as fixed integers (`%.0f`).
+    // Fractional values use OFMT (default `%.6g`) on both hosts.
+    let integral_format: &[u8] = if cfg!(target_os = "macos") {
+        b"%.30g\0"
+    } else {
+        b"%.0f\0"
+    };
+    let format: &[u8] = if integral { integral_format } else { b"%.6g\0" };
     let mut buffer = [0_u8; AWK_SUM_FORMAT_BYTES];
     // SAFETY: `format` is a valid NUL-terminated C format string and `buffer` is valid
     // for `buffer.len()` bytes; snprintf writes at most that many bytes including NUL.

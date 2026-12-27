@@ -20,6 +20,10 @@ fn parse_item(item: &str) -> Option<FieldRange> {
     if let Some((start, end)) = item.split_once('-') {
         let start = parse_positive(start)?;
         let end = parse_positive(end)?;
+        if cfg!(target_os = "linux") && start > end {
+            // GNU cut rejects decreasing ranges; fall back to host cut for host parity.
+            return None;
+        }
         return Some(FieldRange { start, end });
     }
     let value = parse_positive(item)?;
@@ -183,7 +187,12 @@ impl CutOp {
 impl Operator for CutOp {
     fn push(&mut self, record: Record<'_>, out: &mut dyn Emit) -> Result<Flow, OperatorError> {
         if !record.bytes.contains(&self.delimiter) {
-            out.emit(record)?;
+            // GNU cut appends a newline to an unterminated final line; BSD cut preserves it.
+            let terminated = record.terminated || cfg!(target_os = "linux");
+            out.emit(Record {
+                bytes: record.bytes,
+                terminated,
+            })?;
             return Ok(Flow::Continue);
         }
         self.select_line(record.bytes);
