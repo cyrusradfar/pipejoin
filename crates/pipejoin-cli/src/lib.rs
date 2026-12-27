@@ -4,12 +4,14 @@ use std::ffi::{OsStr, OsString};
 
 mod cli;
 mod explain;
+mod hooks;
 mod locale;
 mod shell;
 mod wrapper;
 
 pub use cli::{CliAction, CliError, CliOptions, parse_args, run};
 pub use explain::render_explain;
+pub use hooks::shell_single_quote;
 pub use shell::eligible_stage_commands;
 
 /// Dispatch using the process `argv[0]` and arguments (excluding `argv[0]`).

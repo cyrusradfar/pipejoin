@@ -667,6 +667,7 @@ fn pj_help_lists_new_entry_points() {
     for expected in [
         "Usage: pj [--jobs N] [--explain] [--] '<pipeline>'\n",
         "       pj shell-eligible [--] '<pipeline>'\n",
+        "       pj init zsh|bash|fish\n",
         "       pj-sh -c '<pipeline>'\n",
         "       pj-bash -c '<pipeline>'\n",
     ] {

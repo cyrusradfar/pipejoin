@@ -18,5 +18,8 @@ pipejoin-runtime = { path = "../pipejoin-runtime" }
 pipejoin-syntax = { path = "../pipejoin-syntax" }
 thiserror.workspace = true
 
+[dev-dependencies]
+libc.workspace = true
+
 [lints]
 workspace = true

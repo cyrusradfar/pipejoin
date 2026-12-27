@@ -165,6 +165,37 @@ fn shell_eligible_run_exit_codes() {
 }
 
 #[test]
+fn init_parse_forms() {
+    for shell in ["zsh", "bash", "fish"] {
+        assert_eq!(
+            parse_args(&args(&["init", shell])),
+            Ok(crate::CliOptions {
+                jobs: None,
+                action: CliAction::Init {
+                    shell: shell.to_owned()
+                }
+            })
+        );
+    }
+}
+
+#[test]
+fn init_parse_errors() {
+    assert_eq!(parse_args(&args(&["init"])), Err(CliError::MissingShell));
+    assert_eq!(
+        parse_args(&args(&["init", "sh"])),
+        Err(CliError::UnknownShell("sh".into()))
+    );
+    assert_eq!(
+        parse_args(&args(&["init", "zsh", "extra"])),
+        Err(CliError::ExtraArg)
+    );
+    assert_eq!(crate::run(&args(&["init"])), 2);
+    assert_eq!(crate::run(&args(&["init", "tcsh"])), 2);
+    assert_eq!(crate::run(&args(&["init", "zsh"])), 0);
+}
+
+#[test]
 fn help_and_version_exit_zero() {
     assert_eq!(crate::run(&args(&["--help"])), 0);
     assert_eq!(crate::run(&args(&["--version"])), 0);

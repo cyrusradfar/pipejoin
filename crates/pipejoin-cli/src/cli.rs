@@ -29,6 +29,11 @@ pub enum CliAction {
         /// Pipeline source string.
         pipeline: String,
     },
+    /// Print an embedded interactive shell hook.
+    Init {
+        /// Shell name: `zsh`, `bash`, or `fish`.
+        shell: String,
+    },
     /// Print help.
     Help,
     /// Print version.
@@ -61,6 +66,10 @@ pub enum CliError {
     NonUtf8Pipeline,
     /// Job count out of range.
     JobsOutOfRange,
+    /// Missing shell argument for `pj init`.
+    MissingShell,
+    /// Unknown shell argument for `pj init`.
+    UnknownShell(String),
 }
 
 impl std::fmt::Display for CliError {
@@ -73,6 +82,10 @@ impl std::fmt::Display for CliError {
             Self::EmptyPipeline => write!(f, "pipeline argument is empty"),
             Self::NonUtf8Pipeline => write!(f, "pipeline argument is not valid UTF-8"),
             Self::JobsOutOfRange => write!(f, "--jobs must be an integer in 1..={MAX_JOBS}"),
+            Self::MissingShell => write!(f, "missing shell argument (expected zsh, bash, or fish)"),
+            Self::UnknownShell(shell) => {
+                write!(f, "unknown shell: {shell} (expected zsh, bash, or fish)")
+            }
         }
     }
 }
@@ -82,6 +95,7 @@ impl std::error::Error for CliError {}
 const HELP: &str = concat!(
     "Usage: pj [--jobs N] [--explain] [--] '<pipeline>'\n",
     "       pj shell-eligible [--] '<pipeline>'\n",
+    "       pj init zsh|bash|fish\n",
     "       pj-sh -c '<pipeline>'\n",
     "       pj-bash -c '<pipeline>'\n",
     "Try 'pj --help'.\n",
@@ -108,6 +122,27 @@ fn parse_jobs(value: &OsStr) -> Result<u16, CliError> {
         return Err(CliError::JobsOutOfRange);
     }
     u16::try_from(parsed).map_err(|_| CliError::JobsOutOfRange)
+}
+
+fn parse_init(args: &[OsString]) -> Result<CliOptions, CliError> {
+    let Some(raw) = args.first() else {
+        return Err(CliError::MissingShell);
+    };
+    if args.len() > 1 {
+        return Err(CliError::ExtraArg);
+    }
+    let Some(shell) = raw.to_str() else {
+        return Err(CliError::UnknownShell("<non-UTF-8>".to_owned()));
+    };
+    if crate::hooks::hook_script(shell).is_none() {
+        return Err(CliError::UnknownShell(invalid_jobs_text(shell)));
+    }
+    Ok(CliOptions {
+        jobs: None,
+        action: CliAction::Init {
+            shell: shell.to_owned(),
+        },
+    })
 }
 
 fn parse_shell_eligible(args: &[OsString]) -> Result<CliOptions, CliError> {
@@ -146,6 +181,9 @@ fn parse_shell_eligible(args: &[OsString]) -> Result<CliOptions, CliError> {
 pub fn parse_args(args: &[OsString]) -> Result<CliOptions, CliError> {
     if args.first().is_some_and(|arg| arg == "shell-eligible") {
         return parse_shell_eligible(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "init") {
+        return parse_init(&args[1..]);
     }
     let mut jobs = None;
     let mut explain = false;
@@ -347,7 +385,17 @@ fn run_action(options: &CliOptions) -> i32 {
         }
         CliAction::Run { pipeline, explain } => run_pipeline(pipeline, *explain, options.jobs),
         CliAction::ShellEligible { pipeline } => run_shell_eligible(pipeline),
+        CliAction::Init { shell } => run_init(shell),
     }
+}
+
+fn run_init(shell: &str) -> i32 {
+    let Some(script) = crate::hooks::hook_script(shell) else {
+        eprintln!("pj: unknown shell: {shell}");
+        return 2;
+    };
+    print!("{script}");
+    0
 }
 
 /// Parse arguments and return a process exit code.
