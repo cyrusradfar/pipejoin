@@ -5,7 +5,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::model::{CASES_COLUMNS, META_KEYS, PLANS_COLUMNS, parse_results, render_meta};
+use crate::model::{
+    CASES_COLUMNS, META_KEYS, PLANS_COLUMNS, parse_meta, parse_results, render_meta,
+};
 use crate::runner::{SuiteConfig, run_suite};
 use crate::tsv::{Table, render_table};
 
@@ -610,6 +612,77 @@ fn unavailable_locale_rows_are_explicitly_skipped() {
         samples.lines().count(),
         1,
         "skipped rows must have no samples"
+    );
+}
+
+#[test]
+fn meta_contains_all_canonical_keys_and_required_fields() {
+    let temp = match TempRoot::new("meta-complete") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    let plan = pass_plan("cat {file} | wc -l", "self_test", "pass");
+    let script = match write_fake_manifests(temp.path(), &plan) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    if let Err(error) = run_suite(&config_for(&temp, script)) {
+        panic!("run failed: {error}");
+    }
+    let text = match fs::read_to_string(temp.path().join("out/meta.tsv")) {
+        Ok(text) => text,
+        Err(error) => panic!("read meta: {error}"),
+    };
+    let meta = match parse_meta(&text) {
+        Ok(meta) => meta,
+        Err(error) => panic!("parse meta: {error}"),
+    };
+    assert_eq!(meta.get_u32("schema_version"), Ok(1));
+    assert_eq!(meta.get_u32("runs"), Ok(1));
+    assert_eq!(meta.get_u32("warmups"), Ok(0));
+    assert_eq!(meta.get_u32("min_claim_runs"), Ok(5));
+    for key in META_KEYS {
+        assert!(meta.require(key).is_ok(), "missing meta key {key}");
+    }
+    let non_empty = [
+        "run_id",
+        "host_id",
+        "host_label",
+        "is_primary_host",
+        "run_kind",
+        "os",
+        "kernel",
+        "arch",
+        "platform",
+        "emulated",
+        "cpu_model",
+        "logical_cpus",
+        "tool_paths",
+        "tool_versions",
+        "path_env",
+        "shell_path",
+        "shell_version",
+        "pj_version",
+        "pj_sha256",
+        "bench_suite_sha256",
+        "git_commit",
+        "git_dirty",
+        "manifest_sha256",
+        "bootstrap_seed",
+        "slice_targets",
+        "max_load",
+        "host_headline_eligible",
+        "started_utc",
+        "finished_utc",
+    ];
+    for key in non_empty {
+        assert!(!meta.get(key).is_empty(), "empty meta key {key}");
+    }
+    assert!(meta.get("started_utc").ends_with('Z'));
+    assert!(meta.get("finished_utc").ends_with('Z'));
+    assert_eq!(
+        meta.get("slice_targets"),
+        "xs=16384;s=1048576;m=16777216;l=67108864"
     );
 }
 

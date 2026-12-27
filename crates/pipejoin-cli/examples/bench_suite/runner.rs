@@ -1546,6 +1546,10 @@ fn build_meta(ctx: &RunContext, started_utc: &str, finished_utc: &str) -> Meta {
             env::var("PJ_SUITE_APT_SNAPSHOT").unwrap_or_default(),
         ),
         (
+            "apt_packages",
+            env::var("PJ_SUITE_APT_PACKAGES").unwrap_or_default(),
+        ),
+        (
             "packages_lock_sha256",
             env::var("PJ_SUITE_PACKAGES_LOCK_SHA256").unwrap_or_default(),
         ),
@@ -1618,11 +1622,13 @@ fn build_context(
     let arch = uname_field("-m");
     let emulated = env::var("PJ_SUITE_EMULATED").is_ok_and(|value| value == "1");
     let platform = env::var("PJ_SUITE_PLATFORM").unwrap_or_else(|_| arch.clone());
-    let run_kind = if cfg.smoke {
-        "smoke".to_owned()
-    } else {
-        "local".to_owned()
-    };
+    let run_kind = env::var("PJ_SUITE_RUN_KIND").unwrap_or_else(|_| {
+        if cfg.smoke {
+            "smoke".to_owned()
+        } else {
+            "local".to_owned()
+        }
+    });
     let timestamp = started_utc
         .replace(['-', ':'], "")
         .replace('T', "t")
@@ -1630,7 +1636,7 @@ fn build_context(
     let run_id = if cfg.smoke {
         "smoke".to_owned()
     } else {
-        env::var("PJ_SUITE_RUN_ID").unwrap_or_else(|_| format!("local-{timestamp}"))
+        env::var("PJ_SUITE_RUN_ID").unwrap_or_else(|_| format!("{run_kind}-{timestamp}"))
     };
     let out_dir = cfg.out_dir.clone().unwrap_or_else(|| {
         if cfg.smoke {
@@ -1656,7 +1662,13 @@ fn build_context(
     let pj_sha256 = common::sha256_file_hex(&cfg.pj)?;
     let pj = fs::canonicalize(&cfg.pj)
         .map_err(|error| format!("canonicalize {}: {error}", cfg.pj.display()))?;
-    let (git_commit, git_dirty) = git_info(&cfg.root);
+    let (git_commit, git_dirty) = match (
+        env::var("PJ_SUITE_GIT_COMMIT").ok(),
+        env::var("PJ_SUITE_GIT_DIRTY").ok(),
+    ) {
+        (Some(commit), Some(dirty)) if !commit.is_empty() => (commit, dirty == "1"),
+        _ => git_info(&cfg.root),
+    };
     let logical_cpus =
         u32::try_from(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
             .unwrap_or(1);
@@ -1665,10 +1677,15 @@ fn build_context(
     let pj_sh = prepare_pj_sh(&run_base, &pj)?;
     let (host_id, host_label) = if cfg.smoke {
         ("smoke-host".to_owned(), "smoke synthetic".to_owned())
+    } else if run_kind == "docker" {
+        (
+            format!("docker-{os}-{arch}").to_lowercase(),
+            format!("{os} {arch} (docker, {platform})"),
+        )
     } else {
         (
             format!("local-{os}-{arch}").to_lowercase(),
-            format!("{os} {arch} (local)"),
+            format!("{os} {arch} ({run_kind})"),
         )
     };
     let corpora = slices::load_corpus_expectations(&cfg.root)?;

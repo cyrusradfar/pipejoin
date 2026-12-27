@@ -4,7 +4,7 @@
 **Design:** `docs/design/benchmark-suite.md`
 **Tickets:** `docs/tickets/benchmark-suite.md`
 **Total Story Points:** 51
-**Status:** IN PROGRESS — 10/19 tickets, 26/51 SP
+**Status:** IN PROGRESS — 11/19 tickets, 29/51 SP
 
 ## Story Point Breakdown
 
@@ -19,8 +19,8 @@
 | PJ-107 | Analysis & Aggregation Tier 1 cases | 3 | PJ-102, PJ-105 | ✅ Done | ✅ | ✅ | ac3489a | — |
 | PJ-108 | Tier 2 `awk` sum and cold/warm JIT cache mode | 2 | PJ-102, PJ-107 | ✅ Done | ✅ | ✅ | 06eae51 | — |
 | PJ-109 | Fallback matrix and wrapper overhead | 2 | PJ-102, PJ-105, PJ-108 | ✅ Done | ✅ | ✅ | 8207ad6 | — |
-| PJ-110 | Docker image, pinned toolchain, offline smoke | 3 | PJ-102, PJ-103 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-111 | Docker full runner: container-local data, checksums, metadata | 3 | PJ-110, PJ-105..PJ-109 | ⬜ Planned | — | — | — | — |
+| PJ-110 | Docker image, pinned toolchain, offline smoke | 3 | PJ-102, PJ-103 | ✅ Done | ✅ | ✅ | 2166faa | — |
+| PJ-111 | Docker full runner: container-local data, checksums, metadata | 3 | PJ-110, PJ-105..PJ-109 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-112 | Shared validated model and multi-host Markdown report v1 | 3 | PJ-106..PJ-109 | ⬜ Planned | — | — | — | — |
 | PJ-113 | CI smoke, recipes, runbook v1 | 2 | PJ-103, PJ-110, PJ-112 | ⬜ Planned | — | — | — | — |
 | PJ-114 | Static routing census from pinned sources | 3 | PJ-102, PJ-104 | ⬜ Planned | — | — | — | — |

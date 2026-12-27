@@ -43,7 +43,7 @@ pub(crate) const PLANS_COLUMNS: [&str; 15] = [
 pub(crate) const META_COLUMNS: [&str; 2] = ["key", "value"];
 
 /// Run-level metadata keys in canonical order.
-pub(crate) const META_KEYS: [&str; 40] = [
+pub(crate) const META_KEYS: [&str; 41] = [
     "schema_version",
     "run_id",
     "host_id",
@@ -63,6 +63,7 @@ pub(crate) const META_KEYS: [&str; 40] = [
     "image_digest",
     "base_image_digest",
     "apt_snapshot",
+    "apt_packages",
     "packages_lock_sha256",
     "tool_paths",
     "tool_versions",
