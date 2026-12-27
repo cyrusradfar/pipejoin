@@ -36,7 +36,29 @@ fn field_slice(bytes: &[u8], wanted: usize) -> &[u8] {
     &[]
 }
 
+fn gnu_nonfinite_format(value: f64) -> Option<&'static str> {
+    if value.is_nan() {
+        return Some(if value.is_sign_negative() {
+            "-nan"
+        } else {
+            "+nan"
+        });
+    }
+    if value == f64::INFINITY {
+        return Some("+inf");
+    }
+    if value == f64::NEG_INFINITY {
+        return Some("-inf");
+    }
+    None
+}
+
 fn format_awk_number(value: f64) -> Result<String, OperatorError> {
+    if cfg!(target_os = "linux")
+        && let Some(text) = gnu_nonfinite_format(value)
+    {
+        return Ok(text.to_owned());
+    }
     let integral = value.is_finite() && value.fract() == 0.0;
     // Host-pinned awk formatting: BSD awk prints exact integral doubles with 30
     // significant digits; GNU awk expands them as fixed integers (`%.0f`).
@@ -72,13 +94,100 @@ fn format_awk_number(value: f64) -> Result<String, OperatorError> {
         .map_err(|_| OperatorError::Message("awk sum formatting is not UTF-8".to_owned()))
 }
 
+fn strtod_field(field: &[u8]) -> f64 {
+    let mut buffer = Vec::with_capacity(field.len() + 1);
+    buffer.extend_from_slice(field);
+    buffer.push(0);
+    // SAFETY: `buffer` is a valid NUL-terminated byte buffer that outlives the call;
+    // the end pointer is null, which strtod permits.
+    unsafe { libc::strtod(buffer.as_ptr().cast::<libc::c_char>(), std::ptr::null_mut()) }
+}
+
+fn starts_ignore_case(bytes: &[u8], prefix: &[u8]) -> bool {
+    bytes.len() >= prefix.len() && bytes[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+fn scan_digits(field: &[u8], mut index: usize) -> usize {
+    while index < field.len() && field[index].is_ascii_digit() {
+        index += 1;
+    }
+    index
+}
+
+fn scan_exponent(field: &[u8], index: usize) -> usize {
+    if !matches!(field.get(index), Some(b'e' | b'E')) {
+        return index;
+    }
+    let mut exponent = index + 1;
+    if matches!(field.get(exponent), Some(b'+' | b'-')) {
+        exponent += 1;
+    }
+    let digits_start = exponent;
+    exponent = scan_digits(field, exponent);
+    if exponent > digits_start {
+        exponent
+    } else {
+        index
+    }
+}
+
+fn decimal_prefix_end(field: &[u8]) -> Option<usize> {
+    let mut index = usize::from(matches!(field.first(), Some(b'+' | b'-')));
+    let integer_start = index;
+    index = scan_digits(field, index);
+    let mut saw_digit = index > integer_start;
+    if field.get(index) == Some(&b'.') {
+        index += 1;
+        let fraction_start = index;
+        index = scan_digits(field, index);
+        saw_digit |= index > fraction_start;
+    }
+    if !saw_digit {
+        return None;
+    }
+    Some(scan_exponent(field, index))
+}
+
+fn gnu_awk_numeric_prefix(field: &[u8]) -> f64 {
+    let Some(&first) = field.first() else {
+        return 0.0;
+    };
+    if first.is_ascii_alphabetic() {
+        // GNU awk treats unsigned `inf`/`nan` fields as non-numeric strings.
+        return 0.0;
+    }
+    if first == b'+' || first == b'-' {
+        let rest = &field[1..];
+        let negative = first == b'-';
+        if starts_ignore_case(rest, b"inf") {
+            return if negative {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            };
+        }
+        if starts_ignore_case(rest, b"nan") {
+            let value = f64::NAN;
+            return if negative { -value } else { value };
+        }
+    }
+    decimal_prefix_end(field).map_or(0.0, |end| strtod_field(&field[..end]))
+}
+
+fn numeric_prefix(field: &[u8]) -> f64 {
+    if cfg!(target_os = "linux") {
+        gnu_awk_numeric_prefix(field)
+    } else {
+        strtod_field(field)
+    }
+}
+
 /// Streaming Tier 2 sum operator for `awk '{VAR += $N} END {print VAR}'`.
 pub(crate) struct AwkSumOp {
     field: usize,
     kernel: SumKernel,
     accumulator: f64,
     batch: Vec<f64>,
-    cstr: Vec<u8>,
     saw_record: bool,
 }
 
@@ -89,22 +198,7 @@ impl AwkSumOp {
             kernel,
             accumulator: 0.0,
             batch: Vec::with_capacity(AWK_SUM_BATCH_VALUES),
-            cstr: Vec::new(),
             saw_record: false,
-        }
-    }
-
-    fn numeric_prefix(&mut self, field: &[u8]) -> f64 {
-        self.cstr.clear();
-        self.cstr.extend_from_slice(field);
-        self.cstr.push(0);
-        // SAFETY: `self.cstr` is a valid NUL-terminated byte buffer that outlives the call;
-        // the end pointer is null, which strtod permits.
-        unsafe {
-            libc::strtod(
-                self.cstr.as_ptr().cast::<libc::c_char>(),
-                std::ptr::null_mut(),
-            )
         }
     }
 
@@ -126,7 +220,7 @@ impl Operator for AwkSumOp {
     fn push(&mut self, record: Record<'_>, _out: &mut dyn Emit) -> Result<Flow, OperatorError> {
         self.saw_record = true;
         let field = field_slice(record.bytes, self.field);
-        let value = self.numeric_prefix(field);
+        let value = numeric_prefix(field);
         self.batch.push(value);
         if self.batch.len() >= AWK_SUM_BATCH_VALUES {
             self.flush_batch()?;
@@ -296,6 +390,54 @@ mod tests {
         let (host_output, _) = run_host(1, &second);
         let (candidate_output, _) = run_candidate(1, &second);
         assert_eq!(candidate_output, host_output);
+    }
+
+    fn assert_gnu_number(input: &[u8], expected: f64) {
+        let actual = gnu_awk_numeric_prefix(input);
+        assert!(
+            (actual - expected).abs() <= 1e-12,
+            "gnu parse {:?}: got {actual}, want {expected}",
+            String::from_utf8_lossy(input)
+        );
+    }
+
+    fn assert_gnu_infinite(input: &[u8], negative: bool) {
+        let actual = gnu_awk_numeric_prefix(input);
+        assert!(actual.is_infinite());
+        assert_eq!(actual.is_sign_negative(), negative);
+    }
+
+    fn assert_gnu_nan(input: &[u8], negative: bool) {
+        let actual = gnu_awk_numeric_prefix(input);
+        assert!(actual.is_nan());
+        assert_eq!(actual.is_sign_negative(), negative);
+    }
+
+    #[test]
+    fn gnu_awk_numeric_prefix_matches_gawk() {
+        assert_gnu_number(b"12abc", 12.0);
+        assert_gnu_number(b"0x10", 0.0);
+        assert_gnu_number(b"inf", 0.0);
+        assert_gnu_number(b"nan", 0.0);
+        assert_gnu_number(b"1e", 1.0);
+        assert_gnu_number(b"1e+", 1.0);
+        assert_gnu_number(b"008", 8.0);
+        assert_gnu_number(b"--3", 0.0);
+        assert_gnu_number(b"+4", 4.0);
+        assert_gnu_number(b"-.5", -0.5);
+        assert_gnu_infinite(b"1e309", false);
+        assert_gnu_infinite(b"-inf", true);
+        assert_gnu_nan(b"+nan", false);
+        assert_gnu_nan(b"-nan", true);
+    }
+
+    #[test]
+    fn gnu_awk_nonfinite_formatting_matches_gawk() {
+        assert_eq!(gnu_nonfinite_format(f64::INFINITY), Some("+inf"));
+        assert_eq!(gnu_nonfinite_format(f64::NEG_INFINITY), Some("-inf"));
+        assert_eq!(gnu_nonfinite_format(f64::NAN), Some("+nan"));
+        assert_eq!(gnu_nonfinite_format(-f64::NAN), Some("-nan"));
+        assert_eq!(gnu_nonfinite_format(1.0), None);
     }
 
     #[test]

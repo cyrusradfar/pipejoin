@@ -20,10 +20,6 @@ fn parse_item(item: &str) -> Option<FieldRange> {
     if let Some((start, end)) = item.split_once('-') {
         let start = parse_positive(start)?;
         let end = parse_positive(end)?;
-        if cfg!(target_os = "linux") && start > end {
-            // GNU cut rejects decreasing ranges; fall back to host cut for host parity.
-            return None;
-        }
         return Some(FieldRange { start, end });
     }
     let value = parse_positive(item)?;
@@ -34,10 +30,17 @@ fn parse_item(item: &str) -> Option<FieldRange> {
 }
 
 fn merge_ranges(ranges: Vec<FieldRange>) -> Vec<FieldRange> {
-    let mut sorted: Vec<FieldRange> = ranges
-        .into_iter()
-        .filter(|range| range.start <= range.end)
-        .collect();
+    let mut sorted: Vec<FieldRange> = Vec::new();
+    let mut invalid: Vec<FieldRange> = Vec::new();
+    for range in ranges {
+        if range.start <= range.end {
+            sorted.push(range);
+        } else {
+            // Keep decreasing ranges so GNU cut's invalid-range error can be reproduced
+            // without falling back; BSD cut simply treats them as selecting nothing.
+            invalid.push(range);
+        }
+    }
     sorted.sort_by_key(|range| range.start);
     let mut merged: Vec<FieldRange> = Vec::new();
     for range in sorted {
@@ -48,6 +51,7 @@ fn merge_ranges(ranges: Vec<FieldRange>) -> Vec<FieldRange> {
             _ => merged.push(range),
         }
     }
+    merged.extend(invalid);
     merged
 }
 
@@ -156,16 +160,20 @@ pub struct CutOp {
     delimiter: u8,
     fields: Vec<FieldRange>,
     scratch: Vec<u8>,
+    invalid_range: bool,
 }
 
 impl CutOp {
     /// Construct a cut operator.
     #[must_use]
     pub fn new(delimiter: u8, fields: Vec<FieldRange>) -> Self {
+        let invalid_range =
+            cfg!(target_os = "linux") && fields.iter().any(|range| range.start > range.end);
         Self {
             delimiter,
             fields,
             scratch: Vec::new(),
+            invalid_range,
         }
     }
 
@@ -186,6 +194,10 @@ impl CutOp {
 
 impl Operator for CutOp {
     fn push(&mut self, record: Record<'_>, out: &mut dyn Emit) -> Result<Flow, OperatorError> {
+        if self.invalid_range {
+            // GNU cut rejects decreasing ranges before writing any output.
+            return Ok(Flow::Continue);
+        }
         if !record.bytes.contains(&self.delimiter) {
             // GNU cut appends a newline to an unterminated final line; BSD cut preserves it.
             let terminated = record.terminated || cfg!(target_os = "linux");
@@ -205,5 +217,9 @@ impl Operator for CutOp {
 
     fn finish(&mut self, _out: &mut dyn Emit) -> Result<(), OperatorError> {
         Ok(())
+    }
+
+    fn status(&self) -> i32 {
+        i32::from(self.invalid_range)
     }
 }
