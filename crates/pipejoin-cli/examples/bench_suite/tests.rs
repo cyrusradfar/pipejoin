@@ -519,6 +519,100 @@ fn warm_and_cold_cache_modes_behave_separately() {
     assert!(warm_row.is_some() && cold_row.is_some());
 }
 
+fn write_locale_skip_manifests(root: &Path) -> Result<PathBuf, String> {
+    let cases_header: Vec<String> = CASES_COLUMNS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    let case_row = vec![
+        "locale-skip-case".to_owned(),
+        "fallback".to_owned(),
+        "generated-log".to_owned(),
+        "skipped locale fixture".to_owned(),
+        "cat {file} | wc -l".to_owned(),
+        "fallback".to_owned(),
+        "xs".to_owned(),
+        "none".to_owned(),
+        "FAKE_MODE=pass;LC_ALL=xx_YY.UTF-8".to_owned(),
+        String::new(),
+    ];
+    let cases = render_table(&cases_header, &[case_row]);
+    fs::write(root.join("benchmarks/cases.tsv"), cases)
+        .map_err(|error| format!("write cases: {error}"))?;
+    let plans_header: Vec<String> = PLANS_COLUMNS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    let plans = render_table(&plans_header, &[]);
+    fs::write(root.join("benchmarks/plans.tsv"), plans)
+        .map_err(|error| format!("write plans: {error}"))?;
+    let script = root.join("fake_pj");
+    fs::write(&script, FAKE_PJ).map_err(|error| format!("write fake pj: {error}"))?;
+    let mut permissions = fs::metadata(&script)
+        .map_err(|error| format!("stat fake pj: {error}"))?
+        .permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).map_err(|error| format!("chmod fake pj: {error}"))?;
+    Ok(script)
+}
+
+#[test]
+fn unavailable_locale_rows_are_explicitly_skipped() {
+    let temp = match TempRoot::new("locale-skip") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    let script = match write_locale_skip_manifests(temp.path()) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    let config = SuiteConfig {
+        root: temp.path().to_path_buf(),
+        pj: script,
+        out_dir: Some(temp.path().join("out")),
+        smoke: true,
+        segment: None,
+        case_filter: None,
+        runs: None,
+        warmup: None,
+    };
+    if let Err(error) = run_suite(&config) {
+        panic!("expected skipped locale suite to succeed, got: {error}");
+    }
+    let text = match fs::read_to_string(temp.path().join("out/results.tsv")) {
+        Ok(text) => text,
+        Err(error) => panic!("read results: {error}"),
+    };
+    let rows = match parse_results(&text) {
+        Ok(rows) => rows,
+        Err(error) => panic!("parse results: {error}"),
+    };
+    assert_eq!(rows.len(), 4);
+    for row in &rows {
+        assert_eq!(row.status, "skipped");
+        assert_eq!(row.skip_reason, "required locale unavailable: xx_YY.UTF-8");
+        assert_eq!(row.outcome, "not_applicable");
+        assert_eq!(row.headline_eligible, 0);
+        assert_eq!(row.exclusion_reason, "skipped");
+        assert_eq!(row.n_runs, 0);
+        assert!(row.wall_ms_median.is_none());
+        assert!(row.shell_wall_ms_median.is_none());
+        assert!(row.wall_ratio_median.is_none());
+        assert!(row.output_bytes.is_none());
+        assert!(row.exit_code.is_none());
+        assert_eq!(row.parity_ok, 0);
+    }
+    let samples = match fs::read_to_string(temp.path().join("out/samples.tsv")) {
+        Ok(text) => text,
+        Err(error) => panic!("read samples: {error}"),
+    };
+    assert_eq!(
+        samples.lines().count(),
+        1,
+        "skipped rows must have no samples"
+    );
+}
+
 #[test]
 fn deliberate_plan_edit_fails_gate() {
     let temp = match TempRoot::new("plan-edit") {
