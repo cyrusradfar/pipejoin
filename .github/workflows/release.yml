@@ -56,7 +56,7 @@ jobs:
           case "${{ matrix.target }}" in
             *linux*)
               file "$bin"
-              file "$bin" | grep -q 'statically linked'
+              file "$bin" | grep -Eq 'statically linked|static-pie linked'
               ;;
           esac
           if [ "${{ matrix.target }}" = aarch64-unknown-linux-musl ]; then
