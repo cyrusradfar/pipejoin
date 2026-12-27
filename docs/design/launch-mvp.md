@@ -16,22 +16,30 @@ Hacker News.
 **Launch hook:** *"Pipejoin fuses a Unix pipeline into one zero-copy process — no external
 compiler, byte-identical output, and automatic OS-pipe fallback for unsupported stages."*
 
-The launch must show three things in under one minute:
+The launch must show these things in a one-minute demo:
 
 1. **A real speedup on a real pipeline.** A multi-stage log or JSONL pipeline runs
    10x+ faster than the equivalent shell pipeline on one core. Its chunk-safe prefix
    scales across cores with `--jobs` (default: auto) on large NUL-free regular inputs
    without changing output bytes.
 2. **Trust.** stdout and exit status match the host platform's reference utilities
-   byte-for-byte for the supported subset. Unsupported commands, flags, or unproven
-   binary/streamed inputs fall back to OS pipes; they never fail the user's pipeline.
+   byte-for-byte for the supported subset. Tests compare against a live host shell
+   oracle and a pinned well-known upstream corpus lane. Unsupported commands, flags,
+   or unproven binary/streamed inputs fall back to OS pipes; they never fail the
+   user's pipeline.
 3. **Glass-box behavior.** `pj --explain '<pipeline>'` shows each stage, which stages
    fused, the selected tier, eliminated forks/pipe copies, parallel plan, and fallback
    boundaries.
+4. **No new command to type.** An active interactive shell hook (zsh, bash >= 4, fish)
+   routes normal statically supported pipelines through pj. The `pj-sh`/`pj-bash`
+   wrapper does the same for single-pipeline `-c` commands from agents and scripts.
+   Explicit `pj` remains for `--explain`, `--jobs`, tests, and direct use.
 
 This is an **MVP**, not the full vision. It proves the core promise with a narrow,
-well-tested command surface. The architecture leaves room for community-added operators,
-passes, and Tier 2 expressions without rewriting the core.
+well-tested command surface. Core operator functionality, parity verification, and
+transparent shell activation are separate phases so shell integration lands only after
+the pipeline engine is complete. The architecture leaves room for community-added
+operators, passes, and Tier 2 expressions without rewriting the core.
 
 ### Why Hacker News will care
 
@@ -39,7 +47,8 @@ passes, and Tier 2 expressions without rewriting the core.
 - Not an "AI wrapper". A low-level systems tool with reproducible benchmarks.
 - Honest scope: a documented supported table, real parity tests, and graceful fallback.
 - Uses available CPU cores on large NUL-free regular files without changing one output byte.
-- Easy to try: one install command, one demo command, one explain command.
+- Easy to try: install, activate the shell hook (or point an agent at the wrapper), and
+  type normal `|` pipelines. `pj --explain` is available for inspection.
 
 ---
 
@@ -48,14 +57,17 @@ passes, and Tier 2 expressions without rewriting the core.
 ### 2.1 CLI contract
 
 ```text
-pj '<pipeline>'                         Execute a simple pipeline.
-pj [--jobs N] '<pipeline>'              Execute with N worker threads (default auto).
-pj --explain [--jobs N] '<pipeline>'    Print the plan and exit 0. Do not execute.
-pj --help                               Print usage and exit 0.
-pj --version                            Print "pj <version>" and exit 0.
+pj [--jobs N] [--] '<pipeline>'             Execute a simple pipeline explicitly.
+pj --explain [--jobs N] [--] '<pipeline>'   Print the plan and exit 0. Do not execute.
+pj init zsh|bash|fish                       Print shell hook code to stdout; exit 0.
+pj shell-eligible [--] '<pipeline>'         Static hook probe: exit 0 + stage commands, else 1.
+pj-sh -c '<pipeline>'                       pj-aware POSIX sh wrapper (argv[0] symlink).
+pj-bash -c '<pipeline>'                     pj-aware bash wrapper (argv[0] symlink).
+pj --help                                   Print usage and exit 0.
+pj --version                                Print "pj <version>" and exit 0.
 ```
 
-- The pipeline is exactly one UTF-8 positional argument. Users quote it.
+- The pipeline is exactly one UTF-8 positional argument. Explicit invocation quotes it.
 - `--explain` prints to stdout. Data output stays clean when not explaining.
 - `--jobs N` must be an integer in `1..=256`. `1` forces the serial path. Default is
   `available_parallelism` capped at 32. `0`, negatives, values above 256, or
@@ -63,9 +75,31 @@ pj --version                            Print "pj <version>" and exit 0.
   preview the plan.
 - Unknown flags or missing pipeline: diagnostic to stderr, exit 2.
 - Empty/whitespace-only pipeline: usage error, exit 2.
-- `--` ends flag parsing; the next argument is the pipeline.
+- `--` ends flag parsing; the next argument is the pipeline. Subcommands also accept
+  `--` before their pipeline argument so hooks can pass arbitrary text safely.
 - Non-UTF-8 pipeline argument: diagnostic to stderr, exit 2.
-- Launch binary name is `pj`, built from package `pipejoin-cli`.
+- `pj init <shell>` prints activation code for zsh (5.x), bash (>= 4.0), or fish to
+  stdout and exits 0. It never edits rc files. An unknown shell is a usage error
+  (exit 2). The bash hook no-ops with a startup diagnostic on bash < 4.0.
+- `pj shell-eligible [--] '<pipeline>'` runs static lexing and command adapters only.
+  It exits 0 and prints one stage command name per line when the pipeline parses as a
+  simple pipeline (not whole fallback) with at least two stages, every stage is
+  statically supported, and zero stages are statically opaque. Statically supported
+  includes forms that require a runtime NUL-free profile check (plain `grep`, `awk`
+  print-field, `awk` sum); those may still lower to host fallback after input probing.
+  Otherwise it exits 1 with no stdout. Usage errors (missing/extra args, empty or
+  non-UTF-8 pipeline) exit 2. It never probes input, reads files, spawns processes or
+  workers, compiles JIT code, touches the cache, or executes stages.
+- `pj-sh` and `pj-bash` are symlinks to the same binary; dispatch uses `argv[0]`.
+  Normal `pj` CLI dispatch is unchanged. Only the exact form
+  `pj-sh -c '<pipeline>'` or `pj-bash -c '<pipeline>'` (no other options or arguments)
+  attempts pj dispatch; all other invocations exec the real host shell with original
+  argv. See §2.7 for wrapper rules.
+- `PJ_DISABLE` set to a non-empty value makes interactive hooks skip routing and
+  wrappers exec the real host shell; explicit `pj` is unaffected.
+- Launch binary name is `pj`, built from package `pipejoin-cli`. Explicit `pj` stays
+  for explain, jobs control, tests, and direct use; transparent activation (§2.7) must
+  not require users or agents to type `pj` for normal pipelines.
 
 ### 2.2 Supported pipeline surface (v0.1)
 
@@ -73,6 +107,16 @@ The host-native reference is the target. On macOS this is BSD/coreutils-compatib
 system tools; on Linux this is GNU coreutils. Tests run references with `LC_ALL=C`.
 Output layout that differs by OS (for example `uniq -c` count width and `wc -l`
 padding) follows the **host** reference. `jq` reference is **1.7.1**.
+
+**Locale gate:** pj fuses only under an effective C/POSIX locale for the categories
+that affect supported output: `LC_CTYPE`, `LC_COLLATE`, and `LC_NUMERIC`. The effective
+value is `LC_ALL` if non-empty, else the category variable if non-empty, else `LANG`
+if non-empty, else `C`. Only unset/empty, `C`, or `POSIX` qualifies; `C.UTF-8` and all
+other locales are non-C. If any of those three effective values is non-C, explicit,
+hook, and wrapper execution all run the original pipeline through `/bin/sh -c`
+(whole-pipeline host fallback), preserving host bytes and exit status; `--explain`
+reports it (§2.5). Fused execution and speedups apply only under C/POSIX (tests run
+`LC_ALL=C`).
 
 | Stage | Supported form | Tier | Falls back when |
 | --- | --- | --- | --- |
@@ -149,19 +193,23 @@ dedicated parallel merge path. See §3.7.
 
 ### 2.3 Unsupported input never breaks the pipeline
 
-Three fallback layers, in order:
+Four fallback layers, in order:
 
-1. **Whole-pipeline fallback.** If the pipeline uses shell syntax outside the v0.1
+1. **Locale gate.** If any effective locale category in §2.2 is not C/POSIX, execute
+   the original pipeline with `/bin/sh -c` (whole-pipeline fallback; `--explain`
+   labels it `Whole-pipeline fallback (non-C locale)`). No stage parsing, planning, or
+   fusion happens.
+2. **Whole-pipeline fallback.** If the pipeline uses shell syntax outside the v0.1
    simple pipeline grammar (redirection, `&&`, `||`, `;`, command substitution,
    variable expansion, globs, subshells, background `&`, unquoted tilde prefixes,
    comments, newlines/line continuations, reserved words or compound commands), execute
    the original string with `/bin/sh -c`. `--explain` labels it `Whole-pipeline fallback`.
-2. **Stage/run fallback.** If a stage is unknown, uses unsupported flags, or loses its
+3. **Stage/run fallback.** If a stage is unknown, uses unsupported flags, or loses its
    NUL-free proof (plain `grep`, `awk` print, `awk` sum), execute contiguous opaque
    stages with `/bin/sh -c` and connect them to fused supported runs with standard OS
    pipes. The host child keeps the original pipe/file topology. Never rewrite a piped
    plain `grep` into a file-operand `grep` when it falls back.
-3. **Tier 2 fallback.** If Cranelift compilation or cache loading fails for a Tier 2
+4. **Tier 2 fallback.** If Cranelift compilation or cache loading fails for a Tier 2
    stage, execute that stage as an opaque stage through the OS-pipe path.
 
 Quoting rules: the lexer follows POSIX quoting for literal words (single quotes, double
@@ -195,6 +243,9 @@ returns whole-pipeline fallback so `/bin/sh` owns the error behavior and exit st
     `128 + signal`; the last stage still controls the pipeline status.
 - **stdout only is byte-pinned.** stderr diagnostics are readable and useful, but not
   byte-identical to reference tools.
+- **Locale:** C/POSIX locale is the parity envelope. Under a non-C effective locale,
+  pj delegates the whole pipeline to the host shell (§2.2, §2.3), so host locale
+  behavior and exit status are preserved by delegation.
 - **Output newline rules are per operator.** Example: `grep` and `awk print` add a
   newline; `cut`, `head`, `uniq`, and other filters follow the host's per-input
   final-newline behavior (parity tests pin whether absence is preserved or a newline is
@@ -238,8 +289,11 @@ parsed simple pipeline with `N` original stages and `N - 1` stage boundaries:
   child per opaque run; internal shell stages of an opaque run are owned by that shell).
 
 Whole-pipeline fallback has no parsed stage plan. Explain prints the original pipeline,
-`Whole-pipeline fallback`, and `Parallel: serial (reason=fallback present)`; it does not
-compute stage, fusion, or fork counts because `/bin/sh -c` owns the whole pipeline.
+`Whole-pipeline fallback` (or `Whole-pipeline fallback (non-C locale)` when the locale
+gate fired), and `Parallel: serial (reason=fallback present)`; it does not compute
+stage, fusion, or fork counts because `/bin/sh -c` owns the whole pipeline. Under a
+non-C locale, `--explain` stops at the locale gate and prints that fallback shape
+without parsing stages or probing input.
 
 ### 2.6 Agent and subagent pipeline audit
 
@@ -263,6 +317,71 @@ back to host tools and still match their stdout and status. `rg`, `fd`, `xargs`,
 `sed`/`jq` are deliberately fallback for v0.1 because their semantics are large or
 process-oriented, not because they are excluded from the vision.
 
+### 2.7 Transparent shell activation
+
+Transparent activation lets a person or agent type normal `a | b | c` instead of
+`pj '...'`. It is Phase 4 and lands after all pipeline functionality (Phases 0–3).
+Installation alone changes nothing: activation is opt-in per shell session (hook) or
+per caller (wrapper). Both surfaces route only pipelines that pass the static
+`pj shell-eligible` probe; everything else executes in the real shell with unchanged
+state. A non-empty `PJ_DISABLE` disables hook and wrapper routing.
+
+**Interactive shell hooks (`pj init zsh|bash|fish`, Phase 4)**
+
+- Activation: the user adds the output of `pj init zsh` (or `bash`, `fish`) to shell
+  startup (for example `eval "$(pj init zsh)"` in `~/.zshrc`). `pj init` prints code
+  only; install scripts and `pj init` never edit rc files. Supported shells: zsh 5.x,
+  bash >= 4.0, fish. macOS `/bin/bash` 3.2 is not supported for interactive hooks.
+  Hooks install only in interactive shells with line editing and expect `pj` on PATH.
+- On Enter, blank/whitespace-only lines run normally without probing. For any other
+  line, the hook passes the exact raw line to `pj shell-eligible -- "$line"` (probe
+  stdout and stderr captured and suppressed). If exit status is not 0, the shell
+  executes the line normally. If exit 0:
+  - The hook requires default pipeline-status options (no `pipefail` or other option
+    that changes pipeline exit status); otherwise run normally.
+  - For every stage command name printed by `shell-eligible`, the hook checks the
+    shell's own command resolution. If the word is an alias, function, builtin, or
+    reserved word (or otherwise not external), run normally. User aliases, functions,
+    and builtins therefore stay authoritative.
+  - Otherwise the hook executes `pj -- '<line>'` with the exact original line as one
+    argument (single-quote shell escaping for the rewrite), inheriting stdin/stdout/
+    stderr and foreground job control. It adds no stdout/stderr lines of its own and
+    returns pj's exit status. It leaves shell options, aliases, functions, variables,
+    and jobs unchanged. It does not record a synthetic `pj -- ...` line in history;
+    the user's typed pipeline is what history shows.
+- A statically eligible hook line is always safe to hand to pj: `pj` self-guards the
+  locale (§2.2), lowers NUL-sensitive stages on unproven/binary/streamed input to host
+  fallback (§2.3), and unsupported shell syntax never passes `shell-eligible`.
+- Hook code is shipped inside `pj`; no shell plugin framework, daemon, or rc-file
+  editing is added.
+
+**pj-aware wrappers (`pj-sh`, `pj-bash`, Phase 4)**
+
+- `pj-sh` and `pj-bash` are symlinks to the `pj` binary and dispatch on `argv[0]`.
+  They are a pj-aware front end for single-pipeline non-interactive commands from
+  agents, scripts, and CI (for example configure an agent shell runner as
+  `pj-sh -c '<pipeline>'`, or point `SHELL` at the wrapper where the tool runs
+  `$SHELL -c`).
+- Only the exact invocation `pj-sh -c '<pipeline>'` or `pj-bash -c '<pipeline>'`
+  (argc == 3, `argv[1] == "-c"`, no extra args or options) attempts pj dispatch. The
+  wrapper runs the same static eligibility probe as hooks. If eligible and no guard
+  fires, it executes the pipeline in-process as `pj -- '<pipeline>'`, inheriting
+  stdio/environment and returning pj's exit status.
+- Wrapper guards: non-empty `PJ_DISABLE`, ineligible/empty/non-UTF-8 pipeline, or any
+  invocation other than the exact `-c` form (options such as `-e` or `-lc`, script
+  files, interactive shells, extra positional args) exec the real host shell
+  (`/bin/sh` for `pj-sh`, `/bin/bash` for `pj-bash`) with the original argv unchanged.
+  `pj-bash` also executes the real bash when `SHELLOPTS` enables `pipefail`, when
+  `BASH_ENV` is set non-empty (bash would source it), or when any eligible stage
+  command has an exported function in the environment (`BASH_FUNC_<name>%%`). The real
+  shell is exec'd by absolute path, never PATH lookup, so PATH shims cannot recurse.
+- Wrappers do not intercept pipelines typed in an interactive shell, pipelines inside
+  multi-command scripts (the whole script passes through to the real shell), or tools
+  that call `/bin/sh` or `/bin/bash` by absolute path. Those keep normal shell
+  behavior; interactive hooks cover the terminal case.
+- `pj`'s locale gate still applies inside wrappers: under a non-C locale the wrapper's
+  pj dispatch delegates the pipeline to `/bin/sh -c` and matches host stdout/status.
+
 ---
 
 ## 3. Technical Design
@@ -279,7 +398,7 @@ Cargo workspace, Rust edition 2024, `rust-version = "1.93"`, pinned via
 | `pipejoin-ops` | Command adapters (parse flags → IR) and operator implementations (one module per command); worker-safe chain construction | `syntax`, `ir` |
 | `pipejoin-jit` | Cranelift lowering, compiled numeric kernel, artifact cache, JIT fallback errors | `ir` |
 | `pipejoin-runtime` | `mmap` I/O, line scanner, buffered writer, fused operator engine, ordered chunk scheduler, hybrid OS-pipe orchestration | `ir`, `ops`, `jit` |
-| `pipejoin-cli` | Thin `pj` binary: argument parsing, planning, `--explain`, execution dispatch | `syntax`, `ir`, `ops`, `runtime` |
+| `pipejoin-cli` | Thin `pj` binary: argument parsing, locale gate, planning, `--explain`, execution dispatch, embedded shell hooks (`pj init`), static `shell-eligible`, `pj-sh`/`pj-bash` wrapper dispatch | `syntax`, `ir`, `ops`, `runtime` |
 
 Dependency direction is acyclic. Runtime does not parse shell text. CLI does not contain
 operator logic. JIT does not know about CLI or OS-pipe spawning.
@@ -302,7 +421,9 @@ Lint and quality baseline (workspace-level):
 ### 3.2 Data flow
 
 ```text
-pipeline string
+shell hook / pj-sh wrapper / explicit pj (or pj-sh/pj-bash passthrough to real shell)
+  → locale gate (effective LC_CTYPE/LC_COLLATE/LC_NUMERIC C/POSIX; else /bin/sh -c)
+  → pipeline string
   → pipejoin-syntax lexer (words, raw spans, unsupported-syntax flag)
   → pipejoin-ops command adapters (per-command flag parsing → candidate IR stages or opaque)
   → pipejoin-runtime input probe → InputProfile (metadata + read-only NUL scan when needed)
@@ -318,7 +439,10 @@ pipeline string
   → buffered stdout, last-stage exit status
 ```
 
-`--explain` stops after planning and formats the grouped plan.
+The locale gate runs before lexing: a non-C/POSIX effective locale sends the original
+pipeline directly to `/bin/sh -c` (no parse, probe, plan, or cache). `--explain` stops
+after planning and formats the grouped plan; under the locale gate it formats the
+whole-pipeline fallback shape without parsing stages.
 
 ### 3.3 Syntax (`pipejoin-syntax`)
 
@@ -432,6 +556,13 @@ the original raw shell text for one or more contiguous unsupported or lowered st
 
 ### 3.6 Runtime input/output (`pipejoin-runtime`)
 
+- **Locale gate:** `pipejoin-cli` reads the locale environment at the edge and calls a
+  pure helper implementing §2.2 (`LC_ALL` if non-empty, else category variable if
+  non-empty, else `LANG` if non-empty, else `C`; check `LC_CTYPE`, `LC_COLLATE`,
+  `LC_NUMERIC`; only unset/empty, `C`, `POSIX` pass). A failing gate uses the existing
+  whole-pipeline host fallback (`/bin/sh -c <raw pipeline>`, inherited stdio/env, last
+  exit status) and never invokes the lexer, adapters, probe, JIT, or cache. `--explain`
+  prints the whole-fallback (non-C locale) shape from §2.5.
 - **Input source:** for regular files and stdin when `fstat` shows a regular file, use
   `memmap2`. For pipes, sockets, character devices, and empty files, use buffered
   streaming reads. Zero-length mappings are never created.
@@ -456,7 +587,8 @@ the original raw shell text for one or more contiguous unsupported or lowered st
   deadlock. Unused pipe ends are closed; all children are waited, killed if a downstream
   stop requires it, and reaped. The final status is the last stage's status. Stage/whole
   fallbacks preserve shell expansion and glob semantics because `/bin/sh` sees the raw
-  text and the original pipe/file topology.
+  text and the original pipe/file topology. The non-C-locale gate reuses the same
+  whole-pipeline `/bin/sh -c <raw pipeline>` path with inherited stdio.
 
 ### 3.7 Data-parallel execution (`pipejoin-ir` planner + `pipejoin-runtime`)
 
@@ -607,42 +739,98 @@ cache:
 Exact versions are pinned in the first workspace commit and reviewed for musl/macOS
 build compatibility.
 
+### 3.10 Shell activation implementation (`pipejoin-cli`)
+
+- **Static eligibility:** a pure helper in `pipejoin-cli` reuses `pipejoin-syntax::lex`
+  and the `pipejoin-ops` registry/adapter parse outcomes. It returns stage command names
+  only when the outcome is `Parsed` with at least two stages, every stage parsed to a
+  supported stage (no `Unsupported`, no statically opaque marker), and no input probe is
+  run. `pj shell-eligible` prints those names one per line on exit 0; all other valid
+  pipelines exit 1 with no stdout; CLI usage errors exit 2. No file, input, or process
+  side effects. Wrappers and hooks reuse this helper.
+- **Wrapper dispatch:** before normal CLI parsing, an `argv[0]` file name of `pj-sh` or
+  `pj-bash` enters wrapper mode. Exact-form check (argc == 3, `argv[1] == "-c"`), guard
+  checks (non-empty `PJ_DISABLE`, `pipefail` in `SHELLOPTS`, non-empty `BASH_ENV`,
+  `BASH_FUNC_<stage>%%` env keys for `pj-bash`), then eligibility. An eligible pipeline
+  runs through the normal pj execution path with unchanged stdio/env/status. Anything
+  else uses absolute-path `exec` of `/bin/sh` or `/bin/bash` with original argv (no PATH
+  lookup, no fork-and-wait shell). Dispatch and guards are small pure helpers with unit
+  tests.
+- **Hook scripts:** `pj init <shell>` prints one embedded script per shell (zsh, bash,
+  fish) stored as string constants in the binary; no generated files at runtime. Hook
+  logic: capture the line, call `pj shell-eligible --`, suppress probe output, check
+  status; verify no pipefail option and that every stage command name resolves to an
+  external command with shell-native checks; shell-quote the exact line (single-quote
+  escape helper unit-tested for `'`, newlines, empty) and invoke `pj --`. The hook
+  restores line-editor state and keeps the typed line in history (no synthetic `pj`
+  line persisted). The bash hook checks `BASH_VERSINFO[0] >= 4` and no-ops with one
+  startup diagnostic on older bash.
+- **Tests:** unit tests for eligibility, quoting, and guards; non-interactive syntax
+  checks (`zsh -n`, `bash -n`, `fish -n`) for generated scripts; PTY integration tests
+  using the existing `libc` crate (no new dependency) drive zsh, bash >= 4, and fish:
+  an eligible line routes to pj with the exact raw argv, ineligible lines run in the
+  shell, alias/function/builtin/pipefail/`PJ_DISABLE` pass through, exit status matches
+  host; wrapper tests cover exact `-c` dispatch, passthrough preserving argv/stdio/
+  status, locale fallback, and no PATH recursion. CI installs zsh, fish, and bash >= 4
+  on Linux and Homebrew bash/fish on macOS (zsh preinstalled).
+- No new crates, no shell-parsing dependency, no background service, no rc-file writes.
+
 ---
 
 ## 4. Correctness and Parity Plan
 
 ### 4.1 Reference baseline
 
-- Run all reference commands with `LC_ALL=C`.
-- Compare `pj` stdout bytes and exit status against the equivalent pipeline run by
-  `/bin/sh -c` (or direct reference invocation) on the **same host**.
-- Host-native layout differences (for example `uniq -c` and `wc -l`) are expected and
-  tested per platform. CI tests both macOS and Linux.
-- `jq` reference: 1.7.1 (macOS Apple jq 1.7.1 and pinned Linux jq 1.7.1). CI installs
-  the pinned version if the runner image differs.
-- awk reference: host `awk` (BSD awk on macOS, GNU awk or mawk-compatible default on
-  Linux as installed by the runner); numeric sum tests cover integer, decimal, negative,
-  zero, non-numeric, and missing fields.
+- **Live host oracle:** the reference for every parity case is the same pipeline run
+  on the same host by `/bin/sh -c '<pipeline>'` under `LC_ALL=C`, fed the same raw
+  input bytes. Tests never use pj-generated golden outputs; hand-written structural
+  assertions are limited to `--explain` plan fields and small unit tests.
+- **What is compared:** candidate `pj` stdout bytes and exit status must equal the host
+  oracle's. Stderr is diagnostic only and not byte-pinned.
+- **Input modes:** each differential case is exercised as a regular-file input (leading
+  `cat FILE` source or regular redirected stdin) and as a pipe input (stdin fed through
+  a pipe from a producer), so streamed paths and host fallback topology are covered,
+  including NUL/binary, invalid UTF-8, CRLF, missing trailing newline, long lines, empty
+  input, and multiple files.
+- **Jobs matrix:** fully supported pipelines run with `--jobs 1`, default jobs, and
+  `--jobs 4`; every run must match the other runs and the host oracle.
+- **Expected path is asserted:** each case checks `--explain` (and small-threshold
+  integration tests) to confirm the intended path actually ran: fused stages, selected
+  tier, profile-lowered or syntax fallback boundaries, whole-pipeline fallback, and
+  `Parallel: enabled` / `Parallel: serial (reason=...)`. Parity cannot pass by silently
+  taking a fallback when fusion was claimed.
+- **Host-native layout:** output layout differences (for example `uniq -c` width and
+  `wc -l` padding) follow the host reference; CI runs both macOS and Linux and records
+  host OS/tool versions with results. `jq` reference is 1.7.1 (macOS Apple jq 1.7.1 and
+  pinned Linux jq 1.7.1; CI installs pinned 1.7.1 if the runner differs). awk reference
+  is host `awk` (BSD awk on macOS, GNU awk or mawk-compatible default on Linux); numeric
+  sum tests cover integer, decimal, negative, zero, non-numeric, and missing fields.
+- **Locale:** the C/POSIX locale is the parity envelope. The parity suite runs under
+  `LC_ALL=C`; a dedicated non-C locale case verifies the locale gate delegates the whole
+  pipeline to `/bin/sh -c`, preserves stdout/status, and explains the non-C fallback.
 
-### 4.2 Test layers
+### 4.2 Differential test layers
 
-1. **Unit tests** in each crate for lexer, profile lowering, passes, operators, errors,
-   cache.
+1. **Unit tests** in each crate for lexer, locale gate, profile lowering, passes,
+   operators, errors, cache, shell eligibility/quoting/guards.
 2. **Golden edge cases** per operator: empty input, no trailing newline, CRLF, NUL and
    invalid UTF-8 (non-JSON), very long lines, empty pattern, zero limit, sort ties,
    missing file, malformed JSON, JSON value streams (JSONL, concatenated, pretty-printed
-   multi-line), and `jq` numeric/object formatting.
-3. **Differential parity suite** (`just parity`): deterministic randomized inputs and
-   pipeline permutations, running `pj` against native reference pipelines; compares
-   stdout + exit status; prints seed, pipeline, input, and escaped byte diff on failure.
-   Covers fused, profile-lowered fallback (plain `grep`/`awk` on streamed or NUL input),
-   partial fallback, whole fallback, Tier 2 awk sum, `tail`, `tr`, `sed -n`, and `jq`
-   streams. For fully supported pipelines, each case runs with `--jobs 1`, default jobs,
-   and explicit `--jobs 4`; all runs must match each other and the host reference
-   byte-for-byte. The suite includes a fixture at or above the 8 MiB threshold for every
-   chunk-safe prefix family (`grep` including `-a`, `cut`, `awk` print, `tr` translate/
-   `-d`) and for parallel sort (including first-stage sort with empty prefix).
-   Unit/integration tests pass smaller thresholds directly to the planner and runtime.
+   multi-line), and `jq` numeric/object formatting. Expectations come from the live host
+   oracle, not stored pj outputs.
+3. **Differential parity suite** (`just parity`): deterministic seeded PRNG generates
+   random raw inputs and random supported pipelines covering every operator including
+   `tail`, `tr`, `sed -n`, `jq -r`, profile-lowered fallbacks, partial/whole fallback,
+   Tier 2 `awk` sum, and chunk-safe prefixes; runs `pj` and the live `/bin/sh -c` oracle
+   under `LC_ALL=C`; compares stdout bytes and exit status; prints seed, pipeline, input
+   and escaped byte diff on failure. Covers both input modes and the jobs matrix
+   (`--jobs 1`, default, `--jobs 4`) for fully supported pipelines. Includes at least one
+   deterministic fixture at or above the 8 MiB threshold for each chunk-safe prefix
+   family (`grep` plain and `-a`, `cut`, `awk` print, `tr` translate/`-d`) and for
+   parallel sort (including first-stage sort with `prefix=none`), plus serial `jq` stream
+   and `grep | jq` ordered-prefix pipelines under the jobs matrix. Emits `--explain`
+   checks for paths and counts. Offline and self-contained; default modest case count
+   for `just verify`, larger for `just parity-full`.
 4. **Parallel tests:** chunk boundary at every position around a line, record longer
    than a chunk, round-robin worker backpressure, early `head` stop cancels workers,
    downstream serial `jq` (and other serial stages) receives ordered records and a
@@ -654,14 +842,51 @@ build compatibility.
    and sort.
 5. **Fallback tests:** unknown command, unsupported flag, control operators, redirects,
    missing file, SIGPIPE/early head stop, child exit codes, no zombies, no deadlock
-   (timeout), plain `grep` on a NUL file/pipe matching host binary behavior, and leading
-   `cat FILE` fallback streaming through an OS pipe (not a file operand rewrite).
+   (timeout), plain `grep` on a NUL file/pipe matching host binary behavior, leading
+   `cat FILE` fallback streaming through an OS pipe (not a file operand rewrite), and
+   locale gate fallback for non-C `LC_ALL`/`LC_COLLATE`/`LC_CTYPE`/`LC_NUMERIC`/`LANG`
+   values (while `LC_ALL=C` overrides `LANG`).
 6. **Cache tests:** hit, miss, corrupt file, wrong target header, read-only dir,
    concurrent writers, `PIPEJOIN_CACHE_DIR` override.
-7. **CI:** Linux and macOS run fmt + clippy + tests + parity smoke + release build; CI
-   pins `jq` 1.7.1.
+7. **Shell activation tests (Phase 4):** `pj shell-eligible` static/no-side-effect
+   tables; `pj init` syntax checks and PTY tests across zsh, bash >= 4, and fish
+   (eligible routes with exact raw pipeline; ineligible syntax, aliases/functions/
+   builtins, pipefail, `PJ_DISABLE` pass through; exit status; history keeps typed
+   line); wrappers `pj-sh`/`pj-bash` exact `-c` dispatch/passthrough, guards
+   (`PJ_DISABLE`, `SHELLOPTS` pipefail, `BASH_ENV`, exported functions), locale fallback,
+   no PATH recursion, and parity vs host oracle.
+8. **CI:** Linux and macOS run fmt + clippy + tests + offline parity smoke + release
+   build; CI installs/pins `jq` 1.7.1 and installs zsh, fish, bash >= 4 for shell
+   integration tests.
 
-### 4.3 Edge cases that must be pinned
+### 4.3 Upstream corpus adaptation and `parity-full`
+
+- **Source suites (adapted, with provenance):** GNU coreutils tests (`cut`, `tr`,
+  `sort`, `head`, `tail`, `uniq`, `wc`, `cat`), GNU grep tests, one-true-awk `testdir`
+  / GNU awk tests, jq 1.7.1 tests (`tests/jq.test`, `tests/shtest`), and JSONTestSuite
+  (`nst/JSONTestSuite`).
+- **Why adaptation:** upstream suites cannot run unmodified. They exercise out-of-scope
+  flags/features and often hardcode GNU or upstream expected output, while the parity
+  target is the live host-native reference. Adaptation selects in-scope cases, extracts
+  their input bytes and supported pipeline form, and compares `pj` stdout/status against
+  the live `/bin/sh -c` host oracle under `LC_ALL=C` on the same bytes. Upstream expected
+  output files are not used as oracles. A documented skip list records out-of-scope or
+  non-host-portable cases.
+- **Pinned fetch lane (`just parity-full`):** the extended lane requires network only to
+  fetch snapshots. A manifest pins each upstream source to an immutable commit/tag and
+  SHA-256; snapshots are downloaded into gitignored `target/corpus/`, checksum-verified
+  before use, and never committed. Checksum mismatch or missing archive fails closed.
+  This keeps GPL upstream test files out of the repository and avoids redistributing
+  them.
+- **Offline smoke:** `just parity` (and CI/merges) stays offline with the seeded
+  differential suite plus a small self-authored smoke corpus; it never requires
+  fetching upstream snapshots. `parity-full` runs the same differential suite with the
+  larger case count plus all adapted upstream cases and reports per-suite case/skip
+  counts plus host tool versions.
+- **Reporting:** failures identify suite, case id/source, pipeline, input identifier,
+  and stdout/status diff; no pj-generated golden files are produced.
+
+### 4.4 Edge cases that must be pinned
 
 - `printf 'foo'` (no newline) through each supported operator matches reference bytes.
 - `head` in the middle and at the end; early termination with generated infinite input.
@@ -699,7 +924,21 @@ build compatibility.
 - `--jobs` validation (`0`, negative, >256, non-integer exit 2); `--explain` shows exact
   `Parallel: serial (reason=...)` for each reason in precedence order and
   `Parallel: enabled (...)` for eligible pipelines (including `prefix=none` with sort);
-  explain counts and whole-fallback shape match §2.5.
+  explain counts and whole-fallback shape match §2.5 (including
+  `Whole-pipeline fallback (non-C locale)`).
+- locale gate: non-C effective `LC_ALL`/`LC_COLLATE`/`LC_CTYPE`/`LC_NUMERIC`/`LANG`
+  (including `C.UTF-8`) runs whole-pipeline `/bin/sh -c` and matches host stdout/status;
+  `LC_ALL=C` overrides a non-C `LANG`; unset/empty/`C`/`POSIX` qualify.
+- shell eligibility: one stage, unknown command, unsupported flag, shell syntax return 1
+  with no stdout; plain `grep`/`awk` and `jq -r` are statically eligible (runtime
+  lowering handles NUL/streams); malformed quotes/pipes return 1; usage errors exit 2;
+  probe never probes input or spawns processes.
+- shell activation: eligible hook/wrapper lines route the exact raw pipeline to pj;
+  aliases, functions, builtins, reserved words, pipefail, ineligible syntax, non-exact
+  wrapper forms, and `PJ_DISABLE` pass through with host stdout/status; `pj-bash` guards
+  (`SHELLOPTS=pipefail`, `BASH_ENV`, exported `BASH_FUNC_*`); non-C locale through
+  hook/wrapper delegates to host; no PATH recursion; history shows the typed line, not a
+  synthetic `pj` rewrite; bash < 4 hook no-ops with diagnostic.
 
 ---
 
@@ -718,7 +957,10 @@ build compatibility.
   parallel scaling (`serial ms / parallel ms`) separately from shell speedup. The JSONL
   demo starts with serial `jq -r`, so it is reported as a serial fused speedup and never
   as a parallel scaling result. Bench timings include the profile probe (including NUL
-  scan for large regular inputs).
+  scan for large regular inputs). Every pj and oracle run sets `LC_ALL=C`; outside
+  C/POSIX the locale gate deliberately delegates to the host shell and no fusion
+  speedup is claimed. `just demo` also prints the activation line (`pj init`) and a
+  wrapper example, while measured runs use explicit `pj`.
 - **Launch bar:** median wall-clock speedup ≥ 10x with default settings on the 128 MiB
   log pipeline on the local Apple-silicon dev machine; the serial (`--jobs 1`) run is
   also ≥ 10x, and the default-jobs run is no slower than `--jobs 1` beyond noise. `pj`
@@ -737,7 +979,9 @@ build compatibility.
 
 | Risk | Mitigation |
 | --- | --- |
-| Parity bugs on newline/exit/padding edge cases | Pin every edge case in differential tests per host; CI on macOS + Linux; fallback when unsupported. |
+| Parity bugs on newline/exit/padding edge cases | Pin every edge case in differential tests against the live host oracle per host; CI on macOS + Linux; fallback when unsupported. |
+| Parity validation only checks stored or pj-generated examples | Oracle is live `/bin/sh -c` under `LC_ALL=C` on same raw bytes; compare stdout bytes + exit status; both regular-file and pipe inputs; jobs matrix 1/default/4; assert paths via `--explain`; seeded differential fuzzer; adapted upstream corpora with provenance. |
+| Upstream corpus is GPL, unportable, or unavailable offline | Adapt in-scope cases and compare to live host oracle (not upstream goldens); fetch pinned checksummed snapshots into gitignored `target/corpus/` only in `just parity-full`; `just parity` and CI stay offline; skip list; no committed upstream files. |
 | Binary/NUL or streamed input diverges in fused `grep`/`awk` | Require NUL-free proof; lower unproven stages to host fallback with original pipe topology; parity tests for file vs piped input, NUL, and `grep -a`. |
 | `jq` numeric/pretty formatting or stream error order diverges | Serial stream parser; own jq-1.7.1-pinned serializer; parity tests for pretty objects/arrays, number lexemes, multi-line/concatenated values, partial stdout/status on error; unsupported forms fallback. |
 | Explain counts mislabel supported groups as fallback | Count supported-vs-opaque boundaries per §2.5; supported groups across `Sort` have no OS pipe; snapshot all-fused, sort-barrier, mixed opaque runs, and whole fallback. |
@@ -749,7 +993,10 @@ build compatibility.
 | Parallel output or exit-status divergence | Ordered collector by chunk index; `--jobs 1` is the reference path; parity matrix compares jobs=1/auto/4 and host; downstream serial stages including `jq` see ordered records and stop collection on error; FP reductions stay serial with a running accumulator; parallel sort independent of prefix. |
 | Worker deadlock, memory growth, or oversubscription | Round-robin static chunks, bounded per-worker channels drained in order, early-stop flag on downstream `head`/error, default jobs capped at 32, explicit `--jobs` validated; timeout integration tests; serial fallback for ineligible inputs. |
 | Parallel sort tie/newline mismatch | Serial and parallel sort share one exact comparator and `-u` retention rule, with input indices carried through chunk sort/merge; parity tests cover ties, distinct-byte `-u`/`-nu`, `-r`, first-stage sort; below-threshold and `--jobs 1` use serial. |
-| Locale differences | Normative C-locale byte semantics; reference commands run with `LC_ALL=C`; document divergence outside C locale. |
+| Locale differences | C/POSIX locale (`LC_CTYPE`, `LC_COLLATE`, `LC_NUMERIC`, with `LC_ALL` > category > `LANG`) is the fusion envelope; effective non-C locale takes whole-pipeline `/bin/sh -c` fallback (§2.2) with explain label; tests cover precedence and non-C fallback; bench runs with `LC_ALL=C`. |
+| Transparent hook or wrapper misroutes and changes shell semantics | Route only static `shell-eligible` pipelines; hooks skip when pipefail is on or any stage name resolves to alias/function/builtin/keyword; wrappers accept only exact `-c` with guards (`PJ_DISABLE`, `SHELLOPTS` pipefail, `BASH_ENV`, exported functions); passthrough execs absolute real shell; locale gate protects non-C; PTY + wrapper parity/safety tests. |
+| Shell activation has blind spots (interactive bash 3.2, absolute `/bin/sh`, multi-command scripts) | Scope docs/README state supported shells (zsh 5.x, bash >= 4.0, fish) and wrapper single-`-c` limit; no claim to replace shell or intercept absolute-path calls; explicit `pj` and normal shell behavior remain; PTY tests for all supported hooks and passthrough. |
+| Wrapper recursion or PATH shadowing | Wrappers dispatch only on `argv[0]` names `pj-sh`/`pj-bash`; passthrough uses absolute-path `exec` `/bin/sh` or `/bin/bash`, never PATH lookup; tests shadow PATH and verify original argv/status preserved. |
 | Pedantic Clippy + complexity < 10 slows work | Set lints and thresholds in first ticket; small modules; centralized documented allow list only for noisy pedantic lints. |
 | Performance target missed | Measure early with bench ticket; optimize hot scans via `memchr`/`memmem`, scratch reuse, and buffered I/O before launch. |
 | Launch claims become stale | README numbers come from `just bench`; link exact hardware and commands; limitations listed clearly. |
@@ -759,52 +1006,79 @@ build compatibility.
 ## 7. INQUIRE Review (Explicit Evaluation)
 
 No specialized subagent files exist yet in `.opencode/agent/`; the plan was reviewed
-from each required perspective explicitly:
+from each required perspective explicitly. After the first review, the user accepted the
+parity validation model and required transparent native pipeline use (both interactive
+hooks and a pj-aware wrapper), phased in after all pipeline functionality; the revised
+design was re-reviewed on 2026-12-26:
 
 - **Product designer:** The one-minute demo is clear. Keep scope to log + JSONL
-  pipelines and `--explain`; do not add shell hooks or a website for v0.1. Parallelism
-  is invisible by default: bytes first, `--jobs` for control, `--explain` shows the plan
-  and serial reason. Agent commands (`tail`, `tr`, `sed -n`) make the tool useful in
-  agent workflows without widening fallback risk. `jq` streams are serial and honest
-  about it; README shows copy-paste commands, the 8 MiB NUL-free eligibility rule, and
-  limitations. **Accepted.**
+  pipelines, `--explain`, and a Phase 4 activation step that lets people type normal `|`
+  instead of `pj`. Users must never need `pj` for normal pipelines once a hook or wrapper
+  is active; explicit `pj` remains for explain, jobs control, tests, and direct use.
+  Static eligibility, shell alias/function/builtin/pipefail checks, and `PJ_DISABLE`
+  keep activation non-surprising; bash 3.2, absolute `/bin/sh`, and multi-command script
+  limits are stated honestly. Parallelism is invisible by default: bytes first, `--jobs`
+  for control, `--explain` shows the plan and serial reason. `jq` streams are serial and
+  honest about it; README shows copy-paste commands, activation instructions, the 8 MiB
+  NUL-free C-locale eligibility rule, and limitations. No website. **Accepted.**
 - **Systems architect / engineering manager:** The crate boundaries match ADR-0001.
   Tier 2 is deliberately reduced to one awk sum form so Cranelift does not delay
-  launch; future expressions extend the same JIT contract. Two simple passes prove the
-  pass framework; projection pruning and predicate pushdown are deferred. Pure
-  `apply_input_profile` lowers NUL-sensitive stages before fusion; `StageProperties`
-  carries `chunk_safe`, `requires_nul_free_input`, and `can_introduce_nul` without name
-  checks. Parallelism uses a pure planner, scoped threads with bounded ordered channels,
+  launch; future expressions extend the same JIT contract. Pure `apply_input_profile`
+  lowers NUL-sensitive stages before fusion; `StageProperties` carries `chunk_safe`,
+  `requires_nul_free_input`, and `can_introduce_nul` without name checks. A CLI-edge
+  locale gate (pure check over `LC_ALL` > category > `LANG` for `LC_CTYPE`,
+  `LC_COLLATE`, `LC_NUMERIC`) delegates non-C sessions to `/bin/sh -c` before parsing, so
+  hooks and wrappers never change non-C bytes. Shell activation stays in `pipejoin-cli`:
+  embedded hook scripts, static `shell-eligible` reusing the lexer/adapters, and
+  `pj-sh`/`pj-bash` argv[0] wrappers that exec the real shell by absolute path on any
+  non-exact/non-eligible invocation. No new crates or dependencies; PTY tests reuse
+  `libc`. Parallelism uses a pure planner, scoped threads with bounded ordered channels,
   and a parallel sort merge independent of the prefix with the exact serial comparator
   and `-u` retention rule. Floating-point `awk` sum stays serial and passes a running
   `f64` accumulator across batches to preserve addition order. Supported runs execute
   in-process with no OS pipes across group barriers; only opaque boundaries use OS
-  pipes. **Accepted with these refinements.**
-- **QA engineer:** Added explicit edge-case list, differential fuzz harness, fallback
-  tests, cache corruption/concurrency tests, and cross-platform CI. Parity compares
-  against actual local reference binaries under `LC_ALL=C`, not hand-written
-  expectations. Jobs matrix (`--jobs 1` / default / 4 vs host), chunk-boundary tests,
-  downstream serial `jq` error-order tests, NUL/binary/streamed `grep`/`awk` fallback
-  tests, first-stage parallel sort and `-u` retention tests, and explain snapshot/count
-  tests are required. **Accepted.**
+  pipes. 35 tickets, 84 SP, no ticket above 3 SP. **Accepted with these refinements.**
+- **QA engineer:** The parity model is written into §4 and the tickets. The oracle is a
+  live host `/bin/sh -c` pipeline under `LC_ALL=C` on the same raw input bytes; only
+  stdout bytes and exit status are compared; stderr is diagnostic. Every differential
+  case runs as both regular-file and pipe input; fully supported pipelines run the jobs
+  matrix (`--jobs 1` / default / `--jobs 4`) and must all match host. `--explain`
+  assertions prove the intended path (fusion, tier, fallback, parallel/serial reason)
+  instead of passing via silent fallback. No pj-generated goldens. The seeded fuzzer
+  covers all operators, thresholds, and error cases; adapted upstream corpora (GNU
+  coreutils tests, GNU grep tests, one-true-awk/GNU awk tests, jq 1.7.1 `jq.test`/
+  `shtest`, JSONTestSuite) compare in-scope extracted cases against the live host oracle
+  (not upstream goldens); GPL snapshots are pinned/checksum-verified into gitignored
+  `target/corpus/` for `just parity-full`, with offline smoke for merges/CI. Shell
+  activation has PTY tests for zsh, bash >= 4, and fish plus wrapper guard/passthrough/
+  recursion tests; CI installs those shells and pins jq 1.7.1. **Accepted.**
 - **User intent:** Private GitHub repo `cyrusradfar/pipejoin`, then public launch later.
   Launch deliverable includes README, reproducible benchmark, release binaries, and a
-  checkpoint. User requested the data-parallel fast path and an audit of common agent
-  and subagent commands. Making the repo/release public requires explicit go-ahead at
-  release time. **Aligned.**
+  checkpoint. User requested the data-parallel fast path, an audit of common agent and
+  subagent commands, and accepted the parity validation model. User required native `|`
+  to work without typing `pj` for users and agents: both interactive hooks (A) and
+  pj-aware wrappers (B) are in scope, phased in after all pipeline functionality
+  (Phase 4, PJ-027..PJ-029). Making the repo/release public and creating a public
+  Homebrew tap require explicit go-ahead at release time. **Aligned.**
 
 ### REFINE decisions (80/20)
 
 - **In:** Tier 1 operator set including `tail`, `tr`, and `sed -n`; hybrid fallback;
-  `--explain` with parallel plan/counts and whole-fallback shape; `--jobs`;
-  NUL-free profile lowering and host fallback for plain `grep`/`awk`; serial streaming
-  `jq -r` for JSON value streams; data-parallel fused chunk executor for large NUL-free
-  regular inputs; parallel sort merge (including first-stage sort); one Tier 2 awk sum
-  with running accumulator and content-addressed cache; parity fuzz harness with jobs
-  matrix; benchmark demo with parallel scaling; release artifacts; Homebrew tap ticket.
-- **Deferred:** shell hooks (`zsh`/`bash`/`fish`), projection pruning and predicate
-  pushdown passes, regex grep, `-i`, full awk/jq, `jq -c`, `rg` supported subset,
-  `sed` substitution, other coreutils commands, locale-aware collation, external sort,
+  `--explain` with parallel plan/counts and whole-fallback shapes; `--jobs`; NUL-free
+  profile lowering and host fallback for plain `grep`/`awk`; serial streaming `jq -r`
+  for JSON value streams; data-parallel fused chunk executor for large NUL-free regular
+  inputs; parallel sort merge (including first-stage sort); one Tier 2 awk sum with
+  running accumulator and content-addressed cache; transparency phase after all
+  functionality (static `shell-eligible`, `pj-sh`/`pj-bash` wrappers, `pj init` hooks
+  for zsh 5.x, bash >= 4.0, fish); C/POSIX locale gate with whole-pipeline host
+  fallback; live-oracle differential fuzz harness with jobs matrix and path assertions;
+  adapted upstream corpus lane (`just parity-full`); benchmark demo with parallel
+  scaling; release artifacts; Homebrew tap ticket.
+- **Deferred:** multi-command script or whole-shell interception beyond wrappers'
+  single `-c` pipeline, interactive support for bash 3.2 or other shells, hook-driven
+  cache pre-warming, projection pruning and predicate pushdown passes, regex grep,
+  `-i`, full awk/jq, `jq -c`, `rg` supported subset, `sed` substitution, other coreutils
+  commands, locale-aware collation (non-C locales delegate to host), external sort,
   parallel reductions for `wc` and `awk` sum, Windows, crates.io publishing, website.
 - **Cut from launch-critical:** any feature that does not strengthen the 60-second HN
   demo or the trust story.
@@ -812,7 +1086,7 @@ from each required perspective explicitly:
 ### Open questions / structural gates
 
 - Design review blockers are resolved (§9). The only planning gate left is explicit
-  user sign-off.
+  user sign-off on this revised design.
 - At release time, two user gates remain: approval to make `cyrusradfar/pipejoin`
   public, and approval to create/use a public Homebrew tap.
 
@@ -828,7 +1102,8 @@ from each required perspective explicitly:
 - More Tier 2 expressions and cache instrumentation; Cranelift lowering for custom
   predicates and arithmetic projections.
 - External merge sort for unbounded files and streaming JSON arrays.
-- Shell hooks for transparent pre-compilation.
+- Broader transparent shell integration: multi-command script interception, more shells
+  and older bash, hook-driven cache pre-warming.
 - Homebrew tap automation, crates.io publication, install script polish, and a small
   docs site if demand exists.
 
@@ -863,14 +1138,51 @@ Blockers fixed in this review:
    list, malformed simple pipeline syntax → whole fallback, `jq` formatting/error-order
    tests, sort `-u` retention with distinct bytes, first-stage parallel sort tests, and
    explain snapshots are specified in the design and tickets.
-6. **Dependency/alias consistency.** Added `just parity-full` recipe, fixed PJ-028
-   dependencies (`sort`, `head`), renamed PJ-005 for profile lowering, and aligned the
-   tickets/burndown with this design.
+6. **Dependency/alias consistency.** Added `just parity-full` recipe, fixed benchmark
+   ticket dependencies (`sort`, `head`), renamed PJ-005 for profile lowering, and
+   aligned the tickets/burndown with this design.
+
+### Re-review: transparent shell activation and parity validation — 2026-12-26
+
+Scope added after the first review at the user's direction:
+
+7. **Transparent shell activation added, phased after functionality.** The user
+   requires normal `|` pipelines to route without typing `pj` for both users (A:
+   interactive hooks) and agents/scripts (B: pj-aware wrappers). Added Phase 4
+   (PJ-027..PJ-029), after Phases 0–3 deliver all pipeline functionality. Static
+   `pj shell-eligible` reuses lexer/adapters; `pj-sh`/`pj-bash` argv[0] wrappers accept
+   only exact `-c`, check env guards, and exec the absolute real shell for everything
+   else; `pj init` prints embedded hooks for zsh 5.x, bash >= 4.0, and fish that route
+   only statically eligible lines after checking pipefail and shell-native alias/
+   function/builtin resolution; `PJ_DISABLE` bypasses routing. PTY and wrapper tests
+   are specified; absent coverage (absolute `/bin/sh`, multi-command scripts, bash 3.2
+   interactive) is documented as a limit, not claimed.
+8. **Locale gate protects transparent routing and explicit use.** Since hooks route
+   normal shell pipelines, a C-only implementation could silently change non-C locale
+   output. Added a CLI-edge locale gate: effective `LC_CTYPE`, `LC_COLLATE`,
+   `LC_NUMERIC` (LC_ALL > category > LANG) must be C/POSIX; otherwise pj and any
+   hook/wrapper pipeline execute the original pipeline via `/bin/sh -c` and `--explain`
+   prints `Whole-pipeline fallback (non-C locale)`. Bench/parity run under `LC_ALL=C`.
+9. **Parity validation model written into design and tickets.** Oracle is the live
+   host `/bin/sh -c` pipeline under `LC_ALL=C` on the same raw input bytes; compare
+   stdout bytes and exit status only (stderr diagnostic); test both regular-file and
+   pipe input; runners cover `--jobs 1`, default, and `--jobs 4` matching host; assert
+   execution path via `--explain` and threshold-injected unit tests; no pj-generated
+   goldens. Well-known suites (GNU coreutils/grep tests, one-true-awk/GNU awk tests,
+   jq 1.7.1 `jq.test`/`shtest`, JSONTestSuite) are adapted to extract in-scope cases
+   and compared against the live host oracle, because unmodified suites use
+   out-of-scope features or GNU-hardcoded outputs. GPL snapshots are pinned and
+   checksum-verified into gitignored `target/corpus/` for `just parity-full`; offline
+   smoke stays in `just parity`/CI.
+10. **Ticket and burndown consistency.** Split differential harness (PJ-030) from
+    upstream corpus lane (PJ-031) to keep tickets <= 3 SP; inserted Phase 4
+    (PJ-027..PJ-029); renumbered launch tickets to PJ-035; totals now 35 tickets and
+    84 SP. Updated dependencies, AGENTS.md, roadmap, and burndown.
 
 | Perspective | Decision | Date | Conditions |
 | --- | --- | --- | --- |
-| Engineering manager | ✅ Approved | 2026-12-26 | Keep 31 tickets/73 SP scope; no ticket > 3 SP; complexity threshold stays 9; NUL-free fallback and running-accumulator sum preserve parity; no hooks, extra commands, or new crates in v0.1. |
-| Systems architect | ✅ Approved | 2026-12-26 | Pure `apply_input_profile` and `plan_parallelism` in `pipejoin-ir`; properties drive lowering/fusion/parallelism without command-name checks; supported runs use no OS pipes across group barriers; no new dependencies or thread-pool crate; FP sum in input order. |
-| Product designer | ✅ Approved | 2026-12-26 | `--jobs` optional, `--explain` reports enabled plan or exact serial reason; README states C-locale semantics, 8 MiB NUL-free parallel eligibility, serial `jq`, in-memory sort, and honest benchmark numbers; no site/hooks. |
-| QA engineer | ✅ Approved | 2026-12-26 | Differential parity vs host under `LC_ALL=C` for jobs matrix (1/default/4), NUL/binary/streamed fallback, JSON value streams and partial errors, chunk boundaries/backpressure/stop cleanup, first-stage sort and `-u` retention, explain count/serial-reason snapshots; CI macOS+Linux with pinned jq 1.7.1. |
-| User sign-off | ⏳ Pending | — | Explicit approval required. After approval, run `/orchestrate-execute launch-mvp`. |
+| Engineering manager | ✅ Approved | 2026-12-26 | 35 tickets/84 SP, no ticket > 3 SP; complexity threshold 9; Phase 4 shell activation only after Phase 0–3 functionality; no new crates/dependencies; NUL-free fallback, running-accumulator sum, and locale gate preserve parity; wrapper/hook passthrough for guards; no website. |
+| Systems architect | ✅ Approved | 2026-12-26 | Pure `apply_input_profile` and `plan_parallelism` in `pipejoin-ir`; CLI-edge locale gate before parsing (LC_ALL > category > LANG for CTYPE/COLLATE/NUMERIC) delegating non-C to whole host fallback; shell activation in `pipejoin-cli` with embedded hooks, static eligibility reuse, argv[0] wrappers and absolute-path `exec` passthrough; no new crates/deps; properties drive lowering/fusion/parallelism; FP sum in input order. |
+| Product designer | ✅ Approved | 2026-12-26 | Once a hook or wrapper is active, normal `|` needs no `pj`; explicit `pj` stays for explain/jobs/tests; shell safety checks and `PJ_DISABLE`; supported shells (zsh 5.x, bash >= 4.0, fish) and limits (bash 3.2, absolute `/bin/sh`, multi-command scripts) documented; `--explain` reports enabled plan or exact serial reason and locale fallback; README states C-locale envelope, 8 MiB NUL-free rule, serial `jq`, in-memory sort, activation steps, honest benchmark numbers; no site. |
+| QA engineer | ✅ Approved | 2026-12-26 | Live host `/bin/sh -c` oracle under `LC_ALL=C` on same bytes; stdout bytes + exit status; regular-file and pipe input; jobs matrix 1/default/4 must match host; `--explain` path/count/reason assertions; no pj-generated goldens; seeded differential suite; adapted upstream corpora with pinned checksummed snapshots fetched only to gitignored `target/corpus/` for `just parity-full`, offline smoke in CI; PTY hook tests (zsh, bash >= 4, fish) and wrapper guard/passthrough/recursion tests; CI macOS+Linux installs shells and pins jq 1.7.1. |
+| User sign-off | ⏳ Pending | — | Explicit approval of this revised design required. After approval, run `/orchestrate-execute launch-mvp`. |

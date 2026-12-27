@@ -3,7 +3,7 @@
 **Initiative:** launch-mvp (Pipejoin v0.1.0)
 **Design:** `docs/design/launch-mvp.md`
 **Tickets:** `docs/tickets/launch-mvp.md`
-**Total Story Points:** 73
+**Total Story Points:** 84
 **Status:** NOT STARTED (design review completed 2026-12-26; awaiting user sign-off)
 
 ## Story Point Breakdown
@@ -32,16 +32,20 @@
 | PJ-020 | `--explain` renderer | 2 | PJ-005, PJ-006 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-021 | Data-parallel fused chunk executor | 3 | PJ-003, PJ-007, PJ-008, PJ-010..PJ-012, PJ-017, PJ-019, PJ-020 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-022 | Parallel sort merge | 3 | PJ-013, PJ-021 | ⏳ Pending | ❌ | ❌ | — | — |
-| PJ-023 | Hybrid OS-pipe orchestrator and whole fallback | 3 | PJ-004, PJ-006, PJ-008, PJ-020 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-023 | Hybrid OS-pipe orchestrator, locale gate, whole fallback | 3 | PJ-003, PJ-004, PJ-006, PJ-008, PJ-020 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-024 | Cranelift numeric kernel compiler | 3 | PJ-001 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-025 | Content-addressed JIT artifact cache | 3 | PJ-024 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-026 | `awk` numeric sum via Tier 2 | 3 | PJ-006, PJ-008, PJ-024, PJ-025 | ⏳ Pending | ❌ | ❌ | — | — |
-| PJ-027 | Differential parity harness and fuzz suite | 3 | PJ-009..PJ-023, PJ-026 | ⏳ Pending | ❌ | ❌ | — | — |
-| PJ-028 | Benchmarks, fixture generator, demo command | 2 | PJ-010, PJ-012, PJ-013, PJ-014, PJ-015, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026 | ⏳ Pending | ❌ | ❌ | — | — |
-| PJ-029 | README, launch narrative, install script | 2 | PJ-003, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
-| PJ-030 | Homebrew tap and cargo install verification | 2 | PJ-002, PJ-029 | ⏳ Pending | ❌ | ❌ | — | — |
-| PJ-031 | Release v0.1.0 checkpoint and launch package | 3 | PJ-001..PJ-030 | ⏳ Pending | ❌ | ❌ | — | — |
-| **TOTAL** | | **73 SP** | | | | | | |
+| PJ-027 | Shell eligibility probe and pj-aware wrappers | 3 | PJ-003, PJ-004, PJ-006, PJ-020, PJ-023 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-028 | `pj init` interactive hooks (zsh, bash >= 4, fish) | 3 | PJ-027 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-029 | Shell activation safety matrix, parity, CI shells | 2 | PJ-027, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-030 | Differential parity harness and jobs matrix | 3 | PJ-009..PJ-023, PJ-026, PJ-027..PJ-029 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-031 | Upstream parity corpus adaptation and `parity-full` lane | 3 | PJ-030 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-032 | Benchmarks, fixture generator, demo command | 2 | PJ-010, PJ-012, PJ-013, PJ-014, PJ-015, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-033 | README, launch narrative, install script | 2 | PJ-003, PJ-027, PJ-028, PJ-029, PJ-030, PJ-031, PJ-032 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-034 | Homebrew tap and cargo install verification | 2 | PJ-002, PJ-033 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-035 | Release v0.1.0 checkpoint and launch package | 3 | PJ-001..PJ-034 | ⏳ Pending | ❌ | ❌ | — | — |
+| **TOTAL** | | **84 SP** | | | | | | |
 
 ## Milestones
 
@@ -50,8 +54,9 @@
 | M0 Bootstrap | PJ-001..PJ-003 | 5 | Workspace, lint gate, CI, CLI contract (`--jobs`, `--explain`) green |
 | M1 Parse and plan | PJ-004..PJ-006 | 8 | Lexer, IR/passes, registry tested |
 | M2 Fused Tier 1 runtime and parallelism | PJ-007..PJ-022 | 36 | All Tier 1 operators (`tail`, `tr`, `sed -n` included), explain with parallel plan, parallel prefix and parallel sort pass parity |
-| M3 Fallback and Tier 2 | PJ-023..PJ-026 | 12 | Hybrid OS pipes + awk sum JIT/cache pass |
-| M4 Verify and launch | PJ-027..PJ-031 | 12 | Jobs-matrix parity, benchmark scaling, README, release ready |
+| M3 Fallback and Tier 2 | PJ-023..PJ-026 | 12 | Locale gate + hybrid OS pipes + awk sum JIT/cache pass |
+| M4 Shell activation | PJ-027..PJ-029 | 8 | Static eligibility, pj-sh/pj-bash wrappers, `pj init` hooks (zsh, bash >= 4, fish) pass PTY/safety/parity matrix in CI |
+| M5 Verify and launch | PJ-030..PJ-035 | 15 | Live-oracle differential parity + jobs matrix, adapted upstream corpus lane, benchmark scaling, activation docs, release ready |
 
 ## Quality Standards
 
@@ -62,16 +67,20 @@
 - [ ] Complexity < 10 (threshold 9); no exceptions, split helpers
 - [ ] No `.unwrap()` / `.expect()` in production paths
 - [ ] `just test` passes 100%; no skipped/ignored tests without a tracked ticket
-- [ ] `just verify` passes after PJ-027 (adds differential parity + build)
-- [ ] No hardcoded byte fixtures that should be differential; edge fixtures are pinned intentionally
+- [ ] `just verify` passes after PJ-030 (adds offline parity smoke + build; shell activation tests run in `cargo test`)
+- [ ] No pj-generated goldens; expectations come from the live host oracle or small structural explain assertions
 - [ ] Each ticket = one atomic commit; burndown updated in the same step
 - [ ] No TODO/FIXME comments in production code without a ticket reference
 - [ ] Fully supported pipelines produce identical stdout + exit status for `--jobs 1`, default jobs, `--jobs 4`, and the host reference
+- [ ] Differential parity covers regular-file and pipe input, jobs matrix, seeded fuzzing over every operator, and `--explain` path assertions
 - [ ] NUL/binary and streamed inputs match host fallback for plain `grep` and all `awk` forms; `grep -a` binary parity; downstream plain `grep`/`awk` after `jq`/`tr` NUL output falls back
 - [ ] Parallel path tested at/above threshold; every serial reason and precedence tested; bounded channels, stop-flag cleanup, and no deadlock/zombie/worker leak in tests
 - [ ] Parallel sort tested with first-stage `sort` (`prefix=none`) and `-u`/`-nu` distinct-byte retention against `--jobs 1` and host
 - [ ] `tail`, `tr`, `sed -n`, `jq` value streams, and runtime-lowered fallback edge cases are in the differential parity harness (not only fixed examples)
-- [ ] `--explain` snapshots verify supported-vs-opaque boundary counts (across `Sort` barriers), whole-fallback shape, and every parallel serial reason
+- [ ] `--explain` snapshots verify supported-vs-opaque boundary counts (across `Sort` barriers), whole-fallback shapes (including non-C locale), and every parallel serial reason
+- [ ] Locale gate (LC_ALL > category > LANG for CTYPE/COLLATE/NUMERIC) fuses only C/POSIX; non-C delegates whole pipeline to `/bin/sh -c` and matches host
+- [ ] Shell activation: `shell-eligible` static/no side effects; `pj init` hooks syntax+PTY tested on zsh, bash >= 4, fish; alias/function/builtin/pipefail/`PJ_DISABLE` pass through; wrappers exact `-c` + guards + absolute exec passthrough; no skipped shell tests in CI
+- [ ] `just parity` offline; `just parity-full` fetches pinned checksum-verified snapshots into gitignored `target/corpus/` and compares adapted cases against live host oracle (no upstream goldens committed)
 
 ## Execution Readiness
 
@@ -79,34 +88,36 @@
 - [x] Tickets written: `docs/tickets/launch-mvp.md`
 - [x] Burndown written (this file)
 - [x] Private repo created: `cyrusradfar/pipejoin` (planning commit)
-- [x] Design review completed and approvals recorded in design §9 (2026-12-26)
-- [ ] User approves requirements/design/tickets (`/orchestrate-review design`)
+- [x] Design review completed and approvals recorded in design §9 (2026-12-26), including re-review of shell activation and parity validation
+- [ ] User approves revised requirements/design/tickets (`/orchestrate-review design`)
 - [ ] Toolchain verified in repo: workspace + justfile + CI (PJ-001/PJ-002)
 - [ ] Quality gates defined per ticket (lint + parity tests)
 - [ ] Dependencies mapped (see table)
-- [ ] User go-ahead gates recorded for public release/tap at PJ-030/PJ-031
+- [ ] User go-ahead gates recorded for public release/tap at PJ-034/PJ-035
 
 ## Approvals
 
 | Gate | Reviewer | Status | Date | Conditions / notes |
 | --- | --- | --- | --- | --- |
-| Requirements/UX | product-designer perspective | ✅ Approved | 2026-12-26 | Scope 31 tickets/73 SP; `--jobs` optional, `--explain` plan/reasons; README honest on C locale, 8 MiB NUL-free eligibility, serial `jq`, in-memory sort, measured numbers; no hooks/site in v0.1 |
-| Technical design | systems-architect / EM perspective | ✅ Approved | 2026-12-26 | Pure `apply_input_profile` + `plan_parallelism`; `StageProperties` carries chunk/NUL properties; supported runs no OS pipes across barriers; parallel sort independent of prefix; Tier 2 running accumulator in input order; no new crates/thread-pool |
-| QA | qa-engineer perspective | ✅ Approved | 2026-12-26 | Host parity under `LC_ALL=C`; jobs matrix 1/default/4 vs host; NUL/binary/streamed fallback; jq streams/partial errors; chunk boundaries/backpressure/stop cleanup; first-stage sort + `-u` retention; explain count/reason snapshots; CI macOS+Linux with jq 1.7.1 |
-| User sign-off | user | ⏳ Pending | — | Explicit approval required; then run `/orchestrate-execute launch-mvp` |
+| Requirements/UX | product-designer perspective | ✅ Approved | 2026-12-26 | Scope 35 tickets/84 SP; normal `\|` works without typing `pj` via opt-in Phase 4 hooks/wrappers, explicit `pj` stays for explain/jobs/tests; shell safety checks, `PJ_DISABLE`, supported shells and limits documented; `--explain` accurate incl. locale fallback; README honest on C locale, 8 MiB NUL-free eligibility, serial `jq`, in-memory sort, measured numbers; no site |
+| Technical design | systems-architect / EM perspective | ✅ Approved | 2026-12-26 | Pure `apply_input_profile` + `plan_parallelism`; CLI-edge locale gate (LC_ALL > category > LANG) delegates non-C to `/bin/sh -c`; activation in `pipejoin-cli` (embedded hooks, static eligibility, argv[0] wrappers, absolute `exec` passthrough); no new crates/thread-pool; supported runs no OS pipes across barriers; parallel sort independent of prefix; Tier 2 running accumulator in input order; max 3 SP per ticket |
+| QA | qa-engineer perspective | ✅ Approved | 2026-12-26 | Live host `/bin/sh -c` oracle under `LC_ALL=C` on same bytes; compare stdout bytes + exit status only; regular-file + pipe inputs; jobs matrix 1/default/4 vs host; `--explain` path assertions; no pj-generated goldens; seeded differential suite; adapted upstream corpus fetched pinned+checksummed to gitignored `target/corpus/` for `just parity-full`, offline smoke in CI; PTY hook tests (zsh, bash >= 4, fish) + wrapper guards/passthrough; CI macOS+Linux installs shells and pins jq 1.7.1 |
+| User sign-off | user | ⏳ Pending | — | Explicit approval of revised design required; then run `/orchestrate-execute launch-mvp` |
 
 ## Handoff Tracking
 
 - [ ] PJ-001..PJ-003 → M0 bootstrap complete, CI green
 - [ ] PJ-004..PJ-006 → parse/IR/registry complete
 - [ ] PJ-007..PJ-022 → Tier 1 operators, explain, parallel prefix and parallel sort complete
-- [ ] PJ-023..PJ-026 → hybrid fallback and Tier 2 complete
-- [ ] PJ-027..PJ-031 → jobs-matrix parity, benchmark scaling, docs, release package complete
-- [ ] Public go-ahead obtained before PJ-030/PJ-031 external actions
+- [ ] PJ-023..PJ-026 → locale gate, hybrid fallback, and Tier 2 complete
+- [ ] PJ-027..PJ-029 → shell eligibility, wrappers, interactive hooks, safety/parity matrix complete
+- [ ] PJ-030..PJ-035 → jobs-matrix parity, upstream corpus lane, benchmark scaling, docs, release package complete
+- [ ] Public go-ahead obtained before PJ-034/PJ-035 external actions
 
 ## Known Constraints / Decisions Recorded
 
-- Host-native output layout + C-locale byte semantics (documented; jq 1.7.1 pinned). stdout + exit status byte/exactly matched; stderr not byte-pinned.
+- Host-native output layout + C-locale byte semantics (documented; jq 1.7.1 pinned). stdout + exit status matched; stderr not byte-pinned.
+- Locale gate: effective `LC_CTYPE`, `LC_COLLATE`, `LC_NUMERIC` must be C/POSIX (`LC_ALL` > category var > `LANG`; unset/empty/`C`/`POSIX` only); otherwise explicit, hook, and wrapper execution run the original pipeline via `/bin/sh -c` and `--explain` prints `Whole-pipeline fallback (non-C locale)`. Bench/parity run with `LC_ALL=C`.
 - Plain `grep`, `awk` print, and `awk` sum fuse only on proven NUL-free single regular input; otherwise they lower to host fallback preserving original pipe topology (never rewrite piped grep to file arg). `jq -r` and NUL-producing `tr` set `can_introduce_nul` so downstream plain `grep`/`awk` fall back.
 - `jq -r` is a serial Tier 1 stream of JSON values (JSONL, concatenated, pretty-printed multi-line), `chunk_safe = false`; objects/arrays/numbers use a jq-1.7.1-pinned serializer; downstream serial jq after a parallel prefix receives ordered records.
 - Parallel fast path applies only to fully supported pipelines with a single regular NUL-free input >= 8 MiB (default threshold; explicit `--jobs 1..=256`, `1` / effective single worker serial). Small, streamed, multiple-file, binary, and fallback-present pipelines run serial with fixed reason precedence.
@@ -115,5 +126,8 @@
 - `sort` is in-memory for v0.1; parallel chunk sort + merge applies at >= 8 MiB collected bytes; serial/parallel share exact comparator and `-u` retention rule; external sort deferred.
 - Tier 2 v0.1 covers one `awk` numeric sum form with a running `f64` accumulator across batches to preserve serial addition order and `%.6g` parity; JIT errors fall back to host awk.
 - Explain counts use original stage rows and supported-vs-opaque boundaries (supported-supported boundaries eliminated across `Sort` barriers too); whole-pipeline fallback has no counts.
-- Repo stays private until explicit user approval at release time.
+- Transparent activation is opt-in: hooks via `eval "$(pj init zsh|bash|fish)"` (zsh 5.x, bash >= 4.0, fish; no rc edits; macOS bash 3.2 unsupported for interactive hooks); wrappers `pj-sh`/`pj-bash` (symlinks to `pj`) handle exact `pj-sh -c '<pipeline>'`/`pj-bash -c '<pipeline>'` only and passthrough by absolute-path `exec` `/bin/sh`/`/bin/bash` otherwise; `pj-bash` guards `SHELLOPTS` pipefail, `BASH_ENV`, exported `BASH_FUNC_*`; `PJ_DISABLE` disables hook/wrapper routing (explicit pj unaffected). Hooks check pipefail and alias/function/builtin/keyword resolution before routing; ineligible lines run unchanged. Multi-command scripts, absolute `/bin/sh` calls, and interactive bash 3.2 are not intercepted (documented).
+- Parity validation: live host `/bin/sh -c` oracle under `LC_ALL=C` on same raw bytes; stdout bytes + exit status only; regular-file + pipe inputs; jobs matrix 1/default/4; path asserted via `--explain`; no pj-generated goldens; seeded differential fuzzer; adapted upstream suites (GNU coreutils/grep, one-true-awk/GNU awk, jq 1.7.1, JSONTestSuite) fetched pinned+checksummed into gitignored `target/corpus/` only for `just parity-full`; offline smoke stays in `just parity`/CI.
+- Release installers create `pj-sh`/`pj-bash` symlinks: install script and Homebrew formula install symlinks; cargo install docs show the `ln -s` step.
+- Repo stays private until explicit user approval at release time; Homebrew tap creation also requires explicit go-ahead.
 - No human-time estimates; story points and dependency phases only.
