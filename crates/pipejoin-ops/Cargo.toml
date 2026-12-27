@@ -11,6 +11,7 @@ description = "Command adapters and Tier 1 streaming operators for Pipejoin"
 pipejoin-ir = { path = "../pipejoin-ir" }
 pipejoin-syntax = { path = "../pipejoin-syntax" }
 memchr.workspace = true
+simd-json.workspace = true
 thiserror.workspace = true
 
 [lints]

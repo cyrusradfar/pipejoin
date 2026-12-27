@@ -1072,4 +1072,257 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn jq_path_and_stream_parity() {
+        let cases: &[(&str, &[u8])] = &[
+            ("jq -r '.a'", b"{\"a\":1}\n{\"a\":2}\n"),
+            ("jq -r '.a'", b"{\"a\":1}{\"a\":2}"),
+            ("jq -r '.a'", b"{\"a\":1} {\"a\":2}"),
+            ("jq -r '.a'", b"{\n  \"a\": [\n    1,\n    2\n  ]\n}\n"),
+            ("jq -r '.a'", b"  \n\t\r\n "),
+            ("jq -r '.a'", b""),
+            ("jq -r '.a'", b"{\"b\":1}\n"),
+            ("jq -r '.a'", b"null\n"),
+            ("jq -r '.a'", b"{\"a\":true}\n"),
+            ("jq -r '.a'", b"{\"a\":false}\n"),
+            ("jq -r '.a'", b"{\"a\":null}\n"),
+            ("jq -r '.a.b'", b"{\"a\":{}}\n"),
+            ("jq -r '.a.b'", b"{\"a\":null}\n"),
+            ("jq -r '.a.b'", b"{\"a\":{\"b\":2}}\n"),
+            ("jq -r '.a.b'", b"{\"a\":{\"c\":2}}\n"),
+            ("jq -r '.a.b'", b"{\"a\":{\"b\":{\"c\":3}}}\n"),
+            ("jq -r '.a'", b"{\"a\":1}\n5\n{\"a\":3}\n"),
+            ("jq -r '.a'", b"{\"a\":1}\n5\n"),
+            ("jq -r '.a'", b"5\n{\"a\":1}\n"),
+            ("jq -r '.a'", b"5\n6\n"),
+            ("jq -r '.a'", b"5\n{\"a\":1}\n6\n"),
+            ("jq -r '.a.b'", b"{\"a\":5}\n{\"a\":{\"b\":1}}\n"),
+            ("jq -r '.a.b'", b"{\"a\":\"s\"}\n"),
+            ("jq -r '.a.b'", b"{\"a\":[1]}\n"),
+            ("jq -r '.a'", b"true\n"),
+            ("jq -r '.a'", b"\"x\"\n"),
+            ("jq -r '.a'", b"[1,2]\n"),
+            ("jq -r '.a'", b"1{\"a\":2}"),
+            ("jq -r '.a'", b"{\"a\":1}1"),
+            ("jq -r '.a'", b"{\"a\":1}[1]"),
+            ("jq -r '.a'", b"{\"a\":1}\"x\""),
+            ("jq -r '.a'", b"{\"a\":1} true"),
+            ("jq -r '.a'", b"{\"a\":1}\n{\"b\":2}\n"),
+            ("jq -r '.a'", b"{\"a\":{\"z\":1,\"m\":2,\"a\":3}}\n"),
+            ("jq -r '.a'", b"{\"a\":{\"b\":1,\"b\":2}}\n"),
+            ("jq -r '.a'", b"{\"a\":1,\"a\":2}\n"),
+            ("jq -r '.a.b'", b"{\"a\":{\"b\":1,\"b\":2}}\n"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+    }
+
+    #[test]
+    fn jq_parse_errors_match_host_stdout_and_status() {
+        let cases: &[(&str, &[u8])] = &[
+            ("jq -r '.a'", b"{\"a\":}\n"),
+            ("jq -r '.a'", b"{\"a\":1}\n{\"a\":}\n{\"a\":3}\n"),
+            ("jq -r '.a'", b"{\"a\":1}\nxyz\n{\"a\":3}\n"),
+            ("jq -r '.a'", b"{\"a\":1}\n{\"a\":"),
+            ("jq -r '.a'", b"tru\n"),
+            ("jq -r '.a'", b"{\"a\":1} xyz\n"),
+            ("jq -r '.a'", b"{\"a\":1}x"),
+            ("jq -r '.a'", b"truefalse"),
+            ("jq -r '.a'", b"nullnull"),
+            ("jq -r '.a'", b"{\"a\":1,}\n"),
+            ("jq -r '.a'", b"{a:1}\n"),
+            ("jq -r '.a'", b"{\"a\" 1}\n"),
+            ("jq -r '.a'", b"{\"a\":tru}\n"),
+            ("jq -r '.a'", b"{\"a\":\"\\q\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"unterminated}\n"),
+            ("jq -r '.a'", b"{\"a\":1e}\n"),
+            ("jq -r '.a'", b"{\"a\":1e+}\n"),
+            ("jq -r '.a'", b"{\"a\":\"\\ud800\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"\\ud83d\"}\n"),
+            ("jq -r '.a'", b"{\"a\":-}\n"),
+            ("jq -r '.a'", b"{}{\n"),
+            ("jq -r '.a'", b"{\"a\":1}\x0b{\"a\":2}"),
+            ("jq -r '.a'", b"{\"a\":1}\x0c"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+    }
+
+    #[test]
+    fn jq_strings_unicode_and_nul_parity() {
+        let cases: &[(&str, &[u8])] = &[
+            ("jq -r '.a'", b"{\"a\":\"x\\ny\\tz\\r\\b\\f\\/\\\\\\\"\\u0041\\u00e9\\u0000\\ud83d\\ude00\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"x\\ny\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"\\u0000\\u001f\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"x\\u007fy\\u0085z\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"\\udc00\"}\n"),
+            ("jq -r '.a'", b"{\"a\":\"x\\ny\"}\n{\"a\":\"z\"}\n"),
+            ("jq -r '.a'", b"{\"a\":{\"s\":\"a\\u0001b\\u001fc\\bd\\fe\\u007ff\\u0000g\\/h\\\"i\\\\j\\u00e9k\"}}\n"),
+            ("jq -r '.a'", b"{\"a\":{\"k\\u00e9y\":\"v\\u00e9\",\"emoji\":\"\\ud83d\\ude00\"}}\n"),
+            ("jq -r '.a'", b"{\"a\":[\"\\u0000\",\"x\\ny\",\"\\u007f\"]}\n"),
+            ("jq -r '.a'", b"{\"a\":{}}\n"),
+            ("jq -r '.a'", b"{\"a\":[]}\n"),
+            ("jq -r '.a'", b"{\"a\":{\"b\":{},\"c\":[]}}\n"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+    }
+
+    #[test]
+    fn jq_number_formatting_parity() {
+        let numbers = [
+            "1.00",
+            "1e3",
+            "1E+3",
+            "1e+03",
+            "1e-3",
+            "1.0e3",
+            "1.0e-3",
+            "123.45e2",
+            "12300e-2",
+            "0.0010",
+            "0.000001",
+            "0.0000001",
+            "0.0000000",
+            "0.00000000",
+            "0e0",
+            "0e-7",
+            "0.00e-7",
+            "-0e0",
+            "-0.00",
+            "10.00e-2",
+            "100e-2",
+            "100e+0",
+            "1e0",
+            "1e1",
+            "1e-1",
+            "1e-5",
+            "1e-6",
+            "1e-7",
+            "123456789012345678901234567890e-5",
+            "9.999999999999999999e10",
+            "-1e3",
+            "1e+308",
+            "1e309",
+            "1e-400",
+            "1.234567890123456789",
+            "1e999999999",
+            "0.1",
+            "0.10",
+            "1.2e+3",
+            "1.20e+3",
+            "120e-2",
+            "120e-3",
+            "12345e2",
+            "10e1",
+            "0.000000",
+            "-0.0000000",
+        ];
+        for number in numbers {
+            let data = format!("{{\"a\":{number}}}\n");
+            assert_parity("jq -r '.a'", data.as_bytes());
+        }
+        assert_parity(
+            "jq -r '.a'",
+            b"{\"a\":{\"n\":[1.00,1e3,1e-3,0.0000001,-0,1e309]}}\n",
+        );
+        assert_parity("jq -r '.a'", b"{\"a\":123456789012345678901234567890}\n");
+    }
+
+    #[test]
+    fn jq_pipeline_and_lowering_behavior() {
+        assert_parity("jq -r '.a' | grep -a x", b"{\"a\":\"x\\u0000y\"}\n");
+        assert_parity(
+            "jq -r '.a' | grep -a x",
+            b"{\"a\":\"line1\\nx\\nline2\"}\n{\"a\":\"nope\"}\n",
+        );
+        assert_parity(
+            "jq -r '.a' | sort",
+            b"{\"a\":\"b\"}\n{\"a\":\"a\"}\n{\"a\":\"c\"}\n",
+        );
+        assert_parity("jq -r '.a' | wc -l", b"{\"a\":\"x\\ny\"}\n{\"a\":\"z\"}\n");
+        assert_parity(
+            "jq -r '.a' | head -n 1",
+            b"{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n",
+        );
+        assert_parity(
+            "jq -r '.a' | jq -r '.b'",
+            b"{\"a\":{\"b\":1}}\n{\"a\":{\"b\":2}}\n",
+        );
+        assert_parity("jq -r '.a' | grep -a b", b"{\"a\":{\"b\":1,\"c\":2}}\n");
+
+        let planned = planned_pipeline("jq -r '.a' | grep x", b"{\"a\":1}\n");
+        assert_eq!(planned.rows[0].status, RowStatus::Supported);
+        assert_eq!(planned.rows[1].status, RowStatus::Opaque);
+        assert_eq!(
+            planned.rows[1].fallback_note.as_deref(),
+            Some("profile fallback")
+        );
+        let planned_awk = planned_pipeline("jq -r '.a' | awk '{print $1}'", b"{\"a\":1}\n");
+        assert_eq!(planned_awk.rows[1].status, RowStatus::Opaque);
+        let planned_a = planned_pipeline("jq -r '.a' | grep -a x", b"{\"a\":1}\n");
+        assert!(
+            planned_a
+                .rows
+                .iter()
+                .all(|row| row.status != RowStatus::Opaque)
+        );
+        let planned_sort = planned_pipeline("jq -r '.a' | sort", b"{\"a\":1}\n");
+        assert!(
+            planned_sort
+                .rows
+                .iter()
+                .all(|row| row.status != RowStatus::Opaque)
+        );
+    }
+
+    #[test]
+    fn jq_unsupported_filter_forms_fall_back() {
+        for pipe in [
+            "jq '.a'",
+            "jq -rc '.a'",
+            "jq --raw-output '.a'",
+            "jq -r -- '.a'",
+            "jq -r '.'",
+            "jq -r '..a'",
+            "jq -r '.a.'",
+            "jq -r '.a-b'",
+            "jq -r '.a[0]'",
+            "jq -r '.a[]'",
+            "jq -r '.a | .b'",
+            "jq -r '.a?'",
+            "jq -r '.a,.b'",
+            "jq -r '$x'",
+            "jq -r '.a' file",
+            "jq -r '.a' '.b'",
+            "jq -r '.1a'",
+            "jq -r '.a b'",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"{\"a\":1}\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        for pipe in [
+            "jq -r '.a'",
+            "jq -r '.a.b'",
+            "jq -r '._x'",
+            "jq -r '.A1_b'",
+            "jq -r .a.b",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"{\"a\":{\"b\":1}}\n").rows[0].status,
+                RowStatus::Supported,
+                "expected supported for {pipe}"
+            );
+        }
+        let (out, status) = run_candidate("jq -r '.a'", b"").expect("supported");
+        assert_eq!(out, b"");
+        assert_eq!(status, 0);
+    }
 }
