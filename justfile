@@ -33,5 +33,13 @@ verify: check
     PJ_PARITY_CASES=${PJ_PARITY_CASES:-16} cargo test -p pipejoin-cli --test parity -- --nocapture
     cargo build --release --locked
 
+bench:
+    cargo build --release --locked
+    ./scripts/bench.sh
+
+demo:
+    cargo build --release --locked
+    ./scripts/demo.sh
+
 complexity-gate:
     ./scripts/verify-complexity-gate.sh

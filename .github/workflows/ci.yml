@@ -61,4 +61,6 @@ jobs:
           PJ_REQUIRE_SHELLS: "1"
           PJ_PARITY_CASES: "16"
         run: just verify
+      - name: Bench smoke
+        run: ./scripts/bench.sh --smoke
       - run: ./target/release/pj --version
