@@ -43,6 +43,7 @@ bench-suite-test:
     cargo build --release --locked -p pipejoin-cli --bin pj --example bench_suite
     cargo test -p pipejoin-cli --example bench_suite
     ./scripts/bench-suite.sh selftest
+    ./scripts/test-fetch-bench-suite-corpora.sh
 
 bench-suite-smoke:
     cargo build --release --locked -p pipejoin-cli --bin pj --example bench_suite

@@ -1687,6 +1687,29 @@ pub(crate) fn run_suite(cfg: &SuiteConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Truncate a file to the last newline at or before `max_bytes`.
+pub(crate) fn cut_at_last_newline(
+    input: &Path,
+    output: &Path,
+    max_bytes: u64,
+) -> Result<u64, String> {
+    let bytes = fs::read(input).map_err(|error| format!("read {}: {error}", input.display()))?;
+    let limit = usize::try_from(max_bytes)
+        .unwrap_or(usize::MAX)
+        .min(bytes.len());
+    let slice = &bytes[..limit];
+    let Some(position) = slice.iter().rposition(|byte| *byte == b'\n') else {
+        return Err(format!(
+            "no newline found in {} within {max_bytes} bytes",
+            input.display()
+        ));
+    };
+    let end = position + 1;
+    fs::write(output, &slice[..end])
+        .map_err(|error| format!("write {}: {error}", output.display()))?;
+    Ok(u64::try_from(end).unwrap_or(0))
+}
+
 /// Hash a file with the shared pure-std SHA-256 implementation.
 pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
     common::sha256_file_hex(path)
@@ -1733,6 +1756,27 @@ mod tests {
             seen_positions.insert(order[0]);
         }
         assert_eq!(seen_positions.len(), arms.len());
+    }
+
+    #[test]
+    fn cut_at_last_newline_handles_boundaries_and_failures() {
+        let dir = std::env::temp_dir().join(format!("pj-cut-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let input = dir.join("input");
+        let output = dir.join("output");
+        fs::write(&input, b"aaa\nbbb\nccc\n").unwrap();
+        assert_eq!(cut_at_last_newline(&input, &output, 9), Ok(8));
+        assert_eq!(fs::read(&output).unwrap(), b"aaa\nbbb\n");
+        assert_eq!(cut_at_last_newline(&input, &output, 4), Ok(4));
+        assert_eq!(fs::read(&output).unwrap(), b"aaa\n");
+        assert_eq!(cut_at_last_newline(&input, &output, 100), Ok(12));
+        assert_eq!(fs::read(&output).unwrap(), b"aaa\nbbb\nccc\n");
+        assert!(cut_at_last_newline(&input, &output, 3).is_err());
+        fs::write(&input, b"no newline").unwrap();
+        assert!(cut_at_last_newline(&input, &output, 100).is_err());
+        fs::write(&input, b"").unwrap();
+        assert!(cut_at_last_newline(&input, &output, 100).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

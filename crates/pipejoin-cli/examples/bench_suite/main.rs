@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use runner::SuiteConfig;
 
 fn usage() -> &'static str {
-    "usage: bench_suite <selftest|hash|verify-sha256|smoke|run> [flags]"
+    "usage: bench_suite <selftest|hash|verify-sha256|cut-lines|smoke|run> [flags]"
 }
 
 fn main() {
@@ -42,6 +42,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "selftest" => run_selftest(),
         "hash" => hash_command(rest),
         "verify-sha256" => verify_command(rest),
+        "cut-lines" => cut_lines_command(rest),
         "smoke" => runner::run_suite(&parse_suite_config(rest, true)?),
         "run" => runner::run_suite(&parse_suite_config(rest, false)?),
         other => Err(format!("unknown subcommand {other:?}; {}", usage())),
@@ -110,6 +111,18 @@ fn hash_command(args: &[String]) -> Result<(), String> {
         return Err("usage: bench_suite hash <path>".to_owned());
     };
     println!("{}", runner::hash_file(Path::new(path))?);
+    Ok(())
+}
+
+fn cut_lines_command(args: &[String]) -> Result<(), String> {
+    let [input, output, max_bytes] = args else {
+        return Err("usage: bench_suite cut-lines <input> <output> <max_bytes>".to_owned());
+    };
+    let limit = max_bytes
+        .parse::<u64>()
+        .map_err(|error| format!("invalid max_bytes {max_bytes:?}: {error}"))?;
+    let written = runner::cut_at_last_newline(Path::new(input), Path::new(output), limit)?;
+    println!("{written}");
     Ok(())
 }
 
