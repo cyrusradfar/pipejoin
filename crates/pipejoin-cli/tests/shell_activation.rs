@@ -423,6 +423,76 @@ fn wrapper_passthrough_preserves_script_argv_env_and_status() {
 }
 
 #[test]
+fn wrapper_login_shell_flag_passes_through() {
+    let w = wrappers("login-flag");
+    let home = w.dir.to_str().expect("utf8 temp").to_owned();
+    for (wrapper, shell) in [(&w.pj_sh, "/bin/sh"), (&w.pj_bash, "/bin/bash")] {
+        let output = compare_wrapper_to_host(
+            wrapper,
+            shell,
+            &["-lc", "exit 6"],
+            &w.cache,
+            &[("HOME", home.as_str())],
+            None,
+            "login -lc passthrough",
+        );
+        assert_eq!(code(&output), 6);
+    }
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+fn write_lines(path: &Path, lines: &[u8]) {
+    std::fs::write(path, lines).expect("write fixture");
+}
+
+fn assert_wrapper_pipeline_parity(w: &Wrappers, pipeline: &str, expected_status: i32) {
+    let reference = run_pj(pipeline, &w.cache, &[], None);
+    let host = run_host("/bin/sh", pipeline, &w.cache, &[], None);
+    assert_same(&reference, &host, "explicit pj vs host");
+    assert_eq!(code(&host), expected_status, "host status for {pipeline}");
+    for wrapper in [&w.pj_sh, &w.pj_bash] {
+        let output = run_str_args(wrapper, &["-c", pipeline], &w.cache, &[], None);
+        assert_same(&output, &reference, "wrapper vs pj");
+        assert_eq!(code(&output), expected_status, "wrapper status");
+    }
+}
+
+#[test]
+fn wrapper_safety_matrix_matches_host_and_pj() {
+    let w = wrappers("matrix");
+    let input = w.dir.join("input.txt");
+    write_lines(&input, b"foo line\nbar line\n");
+    let binary = w.dir.join("binary.dat");
+    write_lines(&binary, b"1 2\n3\0 99\n4\n");
+    let big = w.dir.join("big.txt");
+    let mut big_bytes = b"HEAD_MARKER\n".to_vec();
+    for _ in 0..50_000 {
+        big_bytes.extend_from_slice(b"row line\n");
+    }
+    write_lines(&big, &big_bytes);
+    let cases: Vec<(String, i32)> = vec![
+        (format!("cat {} | grep foo | wc -l", shell_quote(&input)), 0),
+        (
+            format!(
+                "cat {} | awk '{{s += $1}} END {{print s}}'",
+                shell_quote(&binary)
+            ),
+            0,
+        ),
+        (format!("cat {} | head -n 1", shell_quote(&big)), 0),
+        (format!("cat {} | grep nomatch", shell_quote(&input)), 1),
+        (
+            format!("cat {} | grep nomatch | wc -l", shell_quote(&input)),
+            0,
+        ),
+    ];
+    for (pipeline, expected_status) in &cases {
+        assert_wrapper_pipeline_parity(&w, pipeline, *expected_status);
+    }
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+#[test]
 fn wrapper_passthrough_handles_stdin_empty_and_non_utf8() {
     let w = wrappers("passthrough-edge");
     let stdin_script = b"printf 'stdin-ok\\n'\n";

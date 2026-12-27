@@ -32,10 +32,33 @@ jobs:
           else
             ./scripts/install-jq.sh /usr/local/bin/jq
           fi
+      - name: Install shells
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install -y zsh fish bash
+          else
+            brew install bash fish
+            for dir in /opt/homebrew/bin /usr/local/bin; do
+              if [ -d "$dir" ]; then
+                echo "$dir" >> "$GITHUB_PATH"
+                export PATH="$dir:$PATH"
+              fi
+            done
+          fi
+          zsh --version
+          fish --version
+          /bin/bash --version | head -1
+          bash --version | head -1
       - name: Host tool versions
         run: |
-          rustc --version; cargo --version; just --version; jq --version; sh --version 2>&1 || true
+          rustc --version; cargo --version; just --version; jq --version
+          zsh --version; fish --version; /bin/bash --version | head -1; bash --version | head -1
+          sh --version 2>&1 || true
           uname -a
-      - run: just check
+      - name: Check
+        env:
+          PJ_REQUIRE_SHELLS: "1"
+        run: just check
       - run: cargo build --release --locked
       - run: ./target/release/pj --version

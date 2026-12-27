@@ -347,6 +347,8 @@ struct HookFixture {
     cache_dir: PathBuf,
     input: PathBuf,
     quote_input: PathBuf,
+    binary: PathBuf,
+    big: PathBuf,
     rc_path: PathBuf,
     path_env: String,
 }
@@ -392,6 +394,14 @@ impl HookFixture {
         std::fs::write(&input, b"foo line\nbar line\n").expect("input");
         let quote_input = dir.join("unicode-✓'file name.txt");
         std::fs::write(&quote_input, b"foo line\nbar line\n").expect("quote input");
+        let binary = dir.join("binary.dat");
+        std::fs::write(&binary, b"1 2\n3\0 99\n4\n").expect("binary input");
+        let big = dir.join("big.txt");
+        let mut big_bytes = b"HEAD_MARKER\n".to_vec();
+        for _ in 0..50_000 {
+            big_bytes.extend_from_slice(b"row line\n");
+        }
+        std::fs::write(&big, &big_bytes).expect("big input");
         let base_path = std::env::var("PATH").unwrap_or_default();
         let path_env = format!("{}:{base_path}", shim_dir.display());
         let rc_path = home.join(".bashrc");
@@ -405,6 +415,8 @@ impl HookFixture {
             cache_dir,
             input,
             quote_input,
+            binary,
+            big,
             rc_path,
             path_env,
         }
@@ -832,14 +844,21 @@ fn quote_pipeline(fixture: &HookFixture) -> String {
     format!("cat {} | grep foo", shell_quote_path(&fixture.quote_input))
 }
 
-fn host_stdout(line: &str, cwd: &Path) -> Vec<u8> {
+fn host_output_env(line: &str, cwd: &Path, envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new("/bin/sh");
-    for key in LOCALE_KEYS {
-        command.env_remove(key);
-    }
-    command.env("LC_ALL", "C");
+    command.env_clear();
     command.arg("-c").arg(line).current_dir(cwd);
-    let output = command.output().expect("host sh");
+    command.env("PATH", std::env::var("PATH").unwrap_or_default());
+    command.env("HOME", cwd);
+    command.env("LC_ALL", "C");
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.output().expect("host sh")
+}
+
+fn host_stdout(line: &str, cwd: &Path) -> Vec<u8> {
+    let output = host_output_env(line, cwd, &[]);
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -847,6 +866,19 @@ fn host_stdout(line: &str, cwd: &Path) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
+}
+
+fn host_trimmed(line: &str, cwd: &Path) -> String {
+    let output = host_output_env(line, cwd, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "host status for {line:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned()
 }
 
 fn check_eligible_routed(fixture: &HookFixture, session: &mut PtySession, spec: &ShellSpec) {
@@ -1090,6 +1122,11 @@ fn check_shell_state_preserved(fixture: &HookFixture, session: &mut PtySession, 
     let calls = fixture.calls();
     assert_call_present(&calls, &["--", &line], "state-test routed call");
     fixture.clear_log();
+    let passthrough = session.send("printf 'state-plain\\n'", spec.kind);
+    assert_text_contains(&passthrough, "state-plain", "state-test passthrough output");
+    let calls = fixture.calls();
+    assert_no_routed_call(&calls, "state-test passthrough");
+    fixture.clear_log();
     let var_chunk = session.send("echo VAR=$PJ_KEEP", spec.kind);
     assert_text_contains(&var_chunk, "VAR=keep", "variable preserved");
     let fn_chunk = session.send("pj_keep_fn", spec.kind);
@@ -1186,6 +1223,160 @@ fn fish_hook_quote_history_matrix() {
         return;
     };
     quote_history_matrix("fish-history", &spec);
+}
+
+fn check_fallback_and_multistage(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+) {
+    fixture.clear_log();
+    let fallback = format!(
+        "cat {} | awk '{{s += $1}} END {{print s}}'",
+        shell_quote_path(&fixture.binary)
+    );
+    let chunk = session.send(&fallback, spec.kind);
+    let expected = host_trimmed(&fallback, &fixture.dir);
+    assert_text_contains(&chunk, &expected, "profile-fallback awk sum host parity");
+    let calls = fixture.calls();
+    assert_call_present(
+        &calls,
+        &["--", &fallback],
+        "fallback pipeline routed through pj",
+    );
+    fixture.clear_log();
+    let multi = format!(
+        "cat {} | grep foo | wc -l",
+        shell_quote_path(&fixture.input)
+    );
+    let chunk = session.send(&multi, spec.kind);
+    let expected = host_trimmed(&multi, &fixture.dir);
+    assert_text_contains(&chunk, &expected, "multi-stage host parity");
+    let calls = fixture.calls();
+    assert_call_present(&calls, &["--", &multi], "multi-stage routed through pj");
+    fixture.clear_log();
+    let early = format!("cat {} | head -n 1", shell_quote_path(&fixture.big));
+    let chunk = session.send(&early, spec.kind);
+    assert_text_contains(&chunk, "HEAD_MARKER", "early head stop output");
+    let calls = fixture.calls();
+    assert_call_present(&calls, &["--", &early], "early head pipeline routed");
+    fixture.clear_log();
+}
+
+fn check_downstream_status(fixture: &HookFixture, session: &mut PtySession, spec: &ShellSpec) {
+    fixture.clear_log();
+    let line = format!(
+        "cat {} | grep nomatch | wc -l",
+        shell_quote_path(&fixture.input)
+    );
+    let chunk = session.send(&line, spec.kind);
+    let expected = host_trimmed(&line, &fixture.dir);
+    assert_text_contains(&chunk, &expected, "downstream status pipeline output");
+    let calls = fixture.calls();
+    assert_call_present(&calls, &["--", &line], "downstream pipeline routed");
+    fixture.clear_log();
+    let status_chunk = session.send(status_command(spec.kind), spec.kind);
+    assert_text_contains(&status_chunk, "status=0", "downstream success status");
+    fixture.clear_log();
+}
+
+fn locale_setup_line(kind: ShellKind, case: &str) -> &'static str {
+    match (kind, case) {
+        (ShellKind::Fish, "lc_all") => "set -gx LC_ALL C.UTF-8",
+        (ShellKind::Fish, _) => "set -e LC_ALL; set -gx LANG en_US.UTF-8",
+        (_, "lc_all") => "export LC_ALL=C.UTF-8",
+        (_, _) => "unset LC_ALL; export LANG=en_US.UTF-8",
+    }
+}
+
+fn locale_restore_line(kind: ShellKind) -> &'static str {
+    match kind {
+        ShellKind::Fish => "set -gx LC_ALL C; set -e LANG",
+        ShellKind::Zsh | ShellKind::Bash => "export LC_ALL=C; unset LANG",
+    }
+}
+
+fn check_non_c_locale_case(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+    setup: &str,
+    host_envs: &[(&str, &str)],
+) {
+    session.send(setup, spec.kind);
+    fixture.clear_log();
+    let line = eligible_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    assert_text_contains(&chunk, "FAKE_GREP", "non-C locale delegates to host sh");
+    let calls = fixture.calls();
+    assert_call_present(&calls, &["--", &line], "non-C locale still routed to pj");
+    let output = host_output_env(&line, &fixture.dir, host_envs);
+    assert_eq!(output.status.code(), Some(0), "non-C host status");
+    let expected = String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned();
+    assert_text_contains(&chunk, &expected, "non-C locale host parity");
+    fixture.clear_log();
+    session.send(locale_restore_line(spec.kind), spec.kind);
+    fixture.clear_log();
+}
+
+fn check_non_c_locale_delegation(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+) {
+    let path = fixture.path_env.as_str();
+    let lc_envs = [("LC_ALL", "C.UTF-8"), ("PATH", path)];
+    check_non_c_locale_case(
+        fixture,
+        session,
+        spec,
+        locale_setup_line(spec.kind, "lc_all"),
+        &lc_envs,
+    );
+    let lang_envs = [("LC_ALL", ""), ("LANG", "en_US.UTF-8"), ("PATH", path)];
+    check_non_c_locale_case(
+        fixture,
+        session,
+        spec,
+        locale_setup_line(spec.kind, "lang"),
+        &lang_envs,
+    );
+}
+
+fn safety_matrix(tag: &str, spec: &ShellSpec) {
+    let (fixture, mut session) = start_shell(tag, spec);
+    check_fallback_and_multistage(&fixture, &mut session, spec);
+    check_downstream_status(&fixture, &mut session, spec);
+    check_non_c_locale_delegation(&fixture, &mut session, spec);
+    let status = session.exit_shell(PROMPT_TIMEOUT);
+    assert_eq!(status.code(), Some(0), "shell exit status");
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+#[test]
+fn zsh_hook_safety_matrix() {
+    let Some(spec) = require_shell(ShellKind::Zsh) else {
+        return;
+    };
+    safety_matrix("zsh-safety", &spec);
+}
+
+#[test]
+fn bash4_hook_safety_matrix() {
+    let Some(spec) = require_shell(ShellKind::Bash) else {
+        return;
+    };
+    safety_matrix("bash-safety", &spec);
+}
+
+#[test]
+fn fish_hook_safety_matrix() {
+    let Some(spec) = require_shell(ShellKind::Fish) else {
+        return;
+    };
+    safety_matrix("fish-safety", &spec);
 }
 
 #[test]

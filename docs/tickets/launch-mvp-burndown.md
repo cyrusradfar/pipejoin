@@ -37,8 +37,8 @@
 | PJ-025 | Content-addressed JIT artifact cache | 3 | PJ-024 | ✅ Done | ✅ | ✅ | 74c425d | — |
 | PJ-026 | `awk` numeric sum via Tier 2 | 3 | PJ-006, PJ-008, PJ-024, PJ-025 | ✅ Done | ✅ | ✅ | aced337 | — |
 | PJ-027 | Shell eligibility probe and pj-aware wrappers | 3 | PJ-003, PJ-004, PJ-006, PJ-020, PJ-023 | ✅ Done | ✅ | ✅ | 910cadf | — |
-| PJ-028 | `pj init` interactive hooks (zsh, bash >= 4, fish) | 3 | PJ-027 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-029 | Shell activation safety matrix, parity, CI shells | 2 | PJ-027, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-028 | `pj init` interactive hooks (zsh, bash >= 4, fish) | 3 | PJ-027 | ✅ Done | ✅ | ✅ | b912bac | — |
+| PJ-029 | Shell activation safety matrix, parity, CI shells | 2 | PJ-027, PJ-028 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-030 | Differential parity harness and jobs matrix | 3 | PJ-009..PJ-023, PJ-026, PJ-027..PJ-029 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-031 | Upstream parity corpus adaptation and `parity-full` lane | 3 | PJ-030 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-032 | Benchmarks, fixture generator, demo command | 2 | PJ-010, PJ-012, PJ-013, PJ-014, PJ-015, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026, PJ-028 | ⏳ Pending | ❌ | ❌ | — | — |
