@@ -12,6 +12,7 @@ mod operator;
 mod operator_build;
 mod sort;
 mod tail;
+mod tr;
 mod uniq;
 mod wc;
 

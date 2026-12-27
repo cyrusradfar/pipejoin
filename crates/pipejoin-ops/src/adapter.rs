@@ -43,6 +43,7 @@ impl CommandRegistry {
         registry.register(Box::new(crate::head::HeadAdapter));
         registry.register(Box::new(crate::sort::SortAdapter));
         registry.register(Box::new(crate::tail::TailAdapter));
+        registry.register(Box::new(crate::tr::TrAdapter));
         registry.register(Box::new(crate::uniq::UniqAdapter));
         registry.register(Box::new(crate::wc::WcAdapter));
         registry

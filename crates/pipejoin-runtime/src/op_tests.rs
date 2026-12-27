@@ -837,4 +837,156 @@ mod tests {
         assert_eq!(out, b"");
         assert_eq!(status, 0);
     }
+    #[test]
+    fn tr_translate_parity_matches_host() {
+        let cases: &[(&str, &[u8])] = &[
+            ("tr abc xyz", b"abcabc\n"),
+            ("tr abc x", b"abcabc\n"),
+            ("tr ab xyz", b"abc\n"),
+            ("tr a-z A-Z", b"abcxyz\n"),
+            ("tr a-z A-C", b"abcxyz\n"),
+            (r"tr '\n' '|'", b"a\tb\nc\\d\n"),
+            (r"tr '\\' '|'", b"a\\b\n"),
+            (r"tr '\t' '_'", b"a\tb\n"),
+            (r"tr '\r' '_'", b"a\rb\n"),
+            (r"tr '\012' '|'", b"a\nb\n"),
+            (r"tr '\101-\132' '\141-\172'", b"ABC123\n"),
+            (r"tr a '\000'", b"a\0b\n"),
+            (r"tr '\000' x", b"a\0b\n"),
+            (r"tr x '\000'", b"axb\n"),
+            (r"tr '\n' ' '", b"a\nb\n"),
+            (r"tr x '\n'", b"axbxa"),
+            (r"tr '\n' '\000'", b"a\nb\n"),
+            ("tr aa XY", b"ab\n"),
+            ("tr a- XY", b"a-b\n"),
+            ("tr '' x", b"abc\n"),
+            ("tr abc xyz", b""),
+            ("tr abc xyz", b"abc"),
+            ("tr a b", b"a\r\n"),
+            ("tr a b", b"a\0x\n"),
+            ("tr a b", b"a\xffb\n"),
+            ("tr - x", b"a-b\n"),
+            ("tr a -x", b"a-b\n"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+        let binary: Vec<u8> = (0..=255_u8).collect();
+        assert_parity("tr a-z A-Z", &binary);
+        assert_parity(r"tr '\000' 'x'", &binary);
+    }
+
+    #[test]
+    fn tr_delete_parity_matches_host() {
+        let cases: &[(&str, &[u8])] = &[
+            ("tr -d abc", b"abcabc\n"),
+            (r"tr -d '\n'", b"a\nb\n"),
+            (r"tr -d '\000'", b"a\0b\n"),
+            ("tr -d a-z", b"abcXYZ\n"),
+            ("tr -d ''", b"abc\n"),
+            (r"tr -d '\\'", b"a\\b\n"),
+            (r"tr -d '\t'", b"a\tb\n"),
+            (r"tr -d '\101-\103'", b"ABCD\n"),
+            ("tr -d -", b"a-b\n"),
+            ("tr -d abc", b""),
+            ("tr -d abc", b"abc"),
+            ("tr -d abc", b"xyz"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+        let binary: Vec<u8> = (0..=255_u8).collect();
+        assert_parity(r"tr -d '\000'", &binary);
+        assert_parity("tr -d a-z", &binary);
+    }
+
+    #[test]
+    fn tr_squeeze_parity_matches_host() {
+        let cases: &[(&str, &[u8])] = &[
+            ("tr -s abc", b"aaabbbcca\n"),
+            (r"tr -s '\n'", b"a\n\nb\n\n\nc\n"),
+            ("tr -s a", b"aa\naa\n"),
+            ("tr -s ' \t'", b"a   b\t\tc\n"),
+            (r"tr -s '\000'", b"a\0\0b\n"),
+            ("tr -s a-c", b"aaabbbcccabc\n"),
+            ("tr -s -", b"a--b---c\n"),
+            ("tr -s ''", b"abc\n"),
+            ("tr -s a", b""),
+            ("tr -s a", b"aa"),
+            ("tr -s a", b"a\r\na\r\n"),
+            ("tr -s a", b"a\xffa\xffa\n"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+        let binary: Vec<u8> = (0..=255_u8).collect();
+        assert_parity("tr -s a-z", &binary);
+        assert_parity(r"tr -s '\000'", &binary);
+    }
+
+    #[test]
+    fn tr_pipeline_record_boundary_parity() {
+        assert_parity("tr a-z A-Z | grep A", b"abc\nA\nzzz\n");
+        assert_parity("tr '\\n' ' ' | wc -l", b"a\nb\n");
+        assert_parity("tr a '\\n' | grep b", b"aba\n");
+        assert_parity("tr -d '\\n' | sort", b"b\na\n");
+        assert_parity("tr -d '\\n' | wc -l", b"a\nb\n");
+        assert_parity("tr a '\\n' | wc -l", b"aba\n");
+        assert_parity("tr a '\\n' | sort", b"cba\n");
+        assert_parity("tr -s a | uniq", b"aaa\naab\n");
+        assert_parity("tr x '\\000' | grep -a y", b"x y\n");
+    }
+
+    #[test]
+    fn tr_property_lowering_and_fallbacks() {
+        let nuls = planned_pipeline("tr x '\\000' | grep a", b"x\n");
+        assert_eq!(nuls.rows[0].status, RowStatus::Supported);
+        assert_eq!(nuls.rows[1].status, RowStatus::Opaque);
+        assert_eq!(
+            nuls.rows[1].fallback_note.as_deref(),
+            Some("profile fallback")
+        );
+        let nuls_awk = planned_pipeline("tr x '\\000' | awk '{print $1}'", b"x\n");
+        assert_eq!(nuls_awk.rows[1].status, RowStatus::Opaque);
+        for pipeline in [
+            "tr -d '\\000' | grep a",
+            "tr -s a | grep a",
+            "tr x y | awk '{print $1}'",
+        ] {
+            let planned = planned_pipeline(pipeline, b"a\n");
+            assert!(
+                planned
+                    .rows
+                    .iter()
+                    .all(|row| row.status != RowStatus::Opaque),
+                "unexpected fallback for {pipeline}"
+            );
+        }
+        for pipe in [
+            "tr -c a x",
+            "tr -C a x",
+            "tr -t a x",
+            "tr -ds a",
+            "tr -s -d a",
+            "tr '[:space:]' x",
+            "tr '[=a=]' x",
+            "tr 'a' 'b' c",
+            "tr -d a b",
+            "tr 'c-a' x",
+            "tr '\\400' x",
+            "tr '\\x41' Z",
+            "tr 'a\\' x",
+            "tr 'a--' XYZ",
+            "tr -- a x",
+            "tr -a XY",
+            "tr -d -a",
+            "tr 'a' ''",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+    }
 }

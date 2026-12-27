@@ -26,6 +26,7 @@ pub fn build_operator(op: &StageOp) -> Result<Box<dyn Operator>, OperatorError> 
         StageOp::Window(WindowSpec::Tail { count }) => {
             Ok(Box::new(crate::tail::TailOp::new(*count)))
         }
+        StageOp::Map(spec) => Ok(Box::new(crate::tr::TrOp::new(spec)?)),
         _ => Err(OperatorError::Message(
             "operator not implemented yet".into(),
         )),
