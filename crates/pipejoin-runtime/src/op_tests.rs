@@ -625,4 +625,129 @@ mod tests {
         let (_, status) = run_candidate("wc -l", b"").expect("supported");
         assert_eq!(status, 0);
     }
+    #[test]
+    fn head_parity_matches_host() {
+        let long = vec![b'x'; 200_000];
+        let inputs: &[&[u8]] = &[
+            b"",
+            b"a",
+            b"a\nb",
+            b"a\nb\n",
+            b"a\nb\nc\nd\n",
+            b"\n\n\n",
+            b"a\0b\nc\n",
+            b"a\r\nb\r\n",
+            long.as_slice(),
+        ];
+        for pipeline in [
+            "head",
+            "head -n 0",
+            "head -n 1",
+            "head -n 2",
+            "head -n 3",
+            "head -n 10",
+            "head -n 010",
+            "head -n 100",
+            "head -n2",
+            "head -n0",
+            "head -n1",
+        ] {
+            for input in inputs {
+                assert_parity(pipeline, input);
+            }
+        }
+        let many = b"line\n".repeat(50_000);
+        assert_parity("head -n 3", &many);
+        assert_parity("head -n 0", &many);
+        assert_parity("head", &many);
+    }
+
+    #[test]
+    fn head_pipeline_and_early_stop_parity() {
+        assert_parity("grep a | head -n 2", b"a1\nb\na2\na3\n");
+        assert_parity("head -n 2 | wc -l", b"a\nb\nc\nd\n");
+        assert_parity("sort | head -n 2", b"c\nb\na\n");
+        assert_parity("head -n 0 | wc -l", b"a\nb\n");
+        assert_parity("head -n 0 | sort", b"b\na\n");
+        assert_parity("head -n 1 | head -n 1", b"a\nb\n");
+        assert_parity("cat | head -n 2 | wc -l", b"a\nb\nc\n");
+        let planned = planned_pipeline("head -n 2", b"a\nb\nc\n");
+        assert_eq!(planned.rows[0].status, RowStatus::Supported);
+    }
+
+    #[test]
+    fn head_zero_and_early_stop_unit_behavior() {
+        use pipejoin_ir::StageOp;
+        use pipejoin_ops::{Flow, build_operator};
+        let mut head = build_operator(&StageOp::Window(pipejoin_ir::WindowSpec::Head { count: 2 }))
+            .expect("operator");
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 16);
+        let mut emitted = 0;
+        let mut stops = 0;
+        for line in [b"a".as_slice(), b"b", b"c", b"d"] {
+            let record = pipejoin_ops::Record {
+                bytes: line,
+                terminated: true,
+            };
+            match head.push(record, &mut sink).expect("push") {
+                Flow::Continue => emitted += 1,
+                Flow::Stop => {
+                    stops += 1;
+                    break;
+                }
+            }
+        }
+        head.finish(&mut sink).expect("finish");
+        assert_eq!(stops, 1);
+        assert_eq!(emitted, 1);
+        assert_eq!(sink.finish().expect("finish"), b"a\nb\n");
+        let mut zero = build_operator(&StageOp::Window(pipejoin_ir::WindowSpec::Head { count: 0 }))
+            .expect("operator");
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 16);
+        let outcome = zero
+            .push(
+                pipejoin_ops::Record {
+                    bytes: b"a",
+                    terminated: true,
+                },
+                &mut sink,
+            )
+            .expect("push");
+        assert_eq!(outcome, Flow::Stop);
+        assert_eq!(sink.finish().expect("finish"), b"");
+        assert_eq!(zero.status(), i32::from(cfg!(target_os = "macos")));
+    }
+
+    #[test]
+    fn head_unsupported_forms_fall_back() {
+        for pipe in [
+            "head -n -1",
+            "head -n +2",
+            "head -c 5",
+            "head -5",
+            "head file",
+            "head -n 2 file",
+            "head --lines 2",
+            "head -n",
+            "head -n x",
+            "head -n2x",
+            "head -vn 1",
+            "head -q",
+            "head -n1 -n2",
+            "head -n -- 1",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\nb\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        for pipe in ["head", "head -n 0", "head -n 5", "head -n5", "head -n 010"] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\nb\n").rows[0].status,
+                RowStatus::Supported,
+                "expected supported for {pipe}"
+            );
+        }
+    }
 }

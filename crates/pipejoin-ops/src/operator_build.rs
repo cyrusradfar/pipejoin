@@ -1,6 +1,6 @@
 //! Construct concrete operators from `StageOp` specs.
 
-use pipejoin_ir::{AggregateSpec, ProjectSpec, StageOp};
+use pipejoin_ir::{AggregateSpec, ProjectSpec, StageOp, WindowSpec};
 
 use crate::operator::{Operator, OperatorError};
 
@@ -20,6 +20,9 @@ pub fn build_operator(op: &StageOp) -> Result<Box<dyn Operator>, OperatorError> 
             Ok(Box::new(crate::uniq::UniqOp::new(*count)))
         }
         StageOp::Aggregate(AggregateSpec::WcLines) => Ok(Box::new(crate::wc::WcLinesOp::new())),
+        StageOp::Window(WindowSpec::Head { count }) => {
+            Ok(Box::new(crate::head::HeadOp::new(*count)))
+        }
         _ => Err(OperatorError::Message(
             "operator not implemented yet".into(),
         )),

@@ -7,6 +7,7 @@ mod cat;
 mod count_format;
 mod cut;
 mod grep;
+mod head;
 mod operator;
 mod operator_build;
 mod sort;
