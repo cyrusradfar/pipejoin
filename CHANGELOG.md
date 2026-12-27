@@ -15,6 +15,10 @@ All notable changes to Pipejoin are recorded here.
 - CI benchmark-suite smoke on Ubuntu/macOS and Docker smoke job; runbook in `benchmarks/README.md`.
 - Open-source mission board (`docs/missions.md`): 56 PR-sized coverage missions across search, text transforms, JSON/awk, windows/aggregates, scale, new command shapes, and shell reach, with dependencies, parity requirements, starter missions, and claim/PR steps. README now links the board and states that install is additive: `|` behavior stays unchanged unless you opt into a shell profile hook.
 
+### Changed
+
+- Project license: replaced `LICENSE-MIT` with the MIT + NO CLAUDE license (MITNC-1.0, SPDX `LicenseRef-MITNC-1.0`), copied from the canonical license text; `LICENSE-APACHE` remains as the alternate license. Updated Cargo metadata, README, Homebrew formula, release packaging, and Docker ignore references.
+
 ### Fixed
 
 - `pj --help` now lists options and exit codes and no longer prints a circular `Try 'pj --help'.` line. `pj init --help` and `pj shell-eligible --help` print subcommand usage and exit 0.

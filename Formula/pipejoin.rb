@@ -1,7 +1,9 @@
 class Pipejoin < Formula
   desc "Fuse Unix pipelines into one zero-copy Rust process"
   homepage "https://github.com/cyrusradfar/pipejoin"
-  license any_of: ["MIT", "Apache-2.0"]
+  # MIT + NO CLAUDE (LicenseRef-MITNC-1.0) or Apache-2.0. Homebrew's SPDX list
+  # does not include the custom LicenseRef identifier.
+  license :cannot_represent
 
   on_macos do
     on_arm do
