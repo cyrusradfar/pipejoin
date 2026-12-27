@@ -316,3 +316,307 @@ fn record_api_is_public() {
     };
     assert_eq!(rec.bytes, b"x");
 }
+
+mod engine_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::thread::ThreadId;
+
+    use pipejoin_ops::{Emit, Flow, Operator, OperatorError, Record};
+
+    use crate::RuntimeError;
+    use crate::engine::{FusedChain, execute_chain};
+    use crate::input::Input;
+    use crate::output::OutputWriter;
+    use pipejoin_ir::Source;
+
+    struct CollectBarrier {
+        records: Vec<(Vec<u8>, bool)>,
+        threads: Rc<RefCell<Vec<ThreadId>>>,
+    }
+
+    impl Operator for CollectBarrier {
+        fn push(&mut self, record: Record<'_>, _out: &mut dyn Emit) -> Result<Flow, OperatorError> {
+            self.records
+                .push((record.bytes.to_vec(), record.terminated));
+            self.threads.borrow_mut().push(std::thread::current().id());
+            Ok(Flow::Continue)
+        }
+
+        fn finish(&mut self, out: &mut dyn Emit) -> Result<(), OperatorError> {
+            self.records.sort();
+            for (bytes, terminated) in &self.records {
+                out.emit(Record {
+                    bytes,
+                    terminated: *terminated,
+                })?;
+            }
+            Ok(())
+        }
+    }
+
+    struct Aggregate {
+        count: usize,
+        emitted: bool,
+        threads: Rc<RefCell<Vec<ThreadId>>>,
+    }
+
+    impl Operator for Aggregate {
+        fn push(
+            &mut self,
+            _record: Record<'_>,
+            _out: &mut dyn Emit,
+        ) -> Result<Flow, OperatorError> {
+            self.count += 1;
+            Ok(Flow::Continue)
+        }
+
+        fn finish(&mut self, out: &mut dyn Emit) -> Result<(), OperatorError> {
+            self.threads.borrow_mut().push(std::thread::current().id());
+            if !self.emitted {
+                self.emitted = true;
+                let text = self.count.to_string();
+                out.emit(Record {
+                    bytes: text.as_bytes(),
+                    terminated: true,
+                })?;
+            }
+            Ok(())
+        }
+    }
+
+    struct HeadMock {
+        remaining: usize,
+        stopped_early: Rc<RefCell<bool>>,
+    }
+
+    impl Operator for HeadMock {
+        fn push(&mut self, record: Record<'_>, out: &mut dyn Emit) -> Result<Flow, OperatorError> {
+            if self.remaining == 0 {
+                *self.stopped_early.borrow_mut() = true;
+                return Ok(Flow::Stop);
+            }
+            self.remaining -= 1;
+            out.emit(record)?;
+            if self.remaining == 0 {
+                *self.stopped_early.borrow_mut() = true;
+                Ok(Flow::Stop)
+            } else {
+                Ok(Flow::Continue)
+            }
+        }
+
+        fn finish(&mut self, _out: &mut dyn Emit) -> Result<(), OperatorError> {
+            Ok(())
+        }
+    }
+
+    struct Passthrough {
+        status: i32,
+        threads: Rc<RefCell<Vec<ThreadId>>>,
+    }
+
+    impl Operator for Passthrough {
+        fn push(&mut self, record: Record<'_>, out: &mut dyn Emit) -> Result<Flow, OperatorError> {
+            self.threads.borrow_mut().push(std::thread::current().id());
+            out.emit(record)?;
+            Ok(Flow::Continue)
+        }
+
+        fn finish(&mut self, _out: &mut dyn Emit) -> Result<(), OperatorError> {
+            Ok(())
+        }
+
+        fn status(&self) -> i32 {
+            self.status
+        }
+    }
+
+    struct ErrorOp;
+
+    impl Operator for ErrorOp {
+        fn push(
+            &mut self,
+            _record: Record<'_>,
+            _out: &mut dyn Emit,
+        ) -> Result<Flow, OperatorError> {
+            Err(OperatorError::Message("boom".into()))
+        }
+
+        fn finish(&mut self, _out: &mut dyn Emit) -> Result<(), OperatorError> {
+            Ok(())
+        }
+    }
+
+    fn run_chain(input_bytes: &[u8], ops: Vec<Box<dyn Operator>>) -> Vec<u8> {
+        let dir = std::env::temp_dir().join(format!(
+            "pj-engine-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("input");
+        std::fs::write(&path, input_bytes).expect("write");
+        let mut input = Input::open(&Source::Files(vec![path])).expect("open");
+        let mut chain = FusedChain::new(ops);
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 8);
+        let outcome = execute_chain(&mut input, &mut chain, &mut sink).expect("execute");
+        assert_eq!(outcome.exit_status(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        sink.finish().expect("finish")
+    }
+
+    #[test]
+    fn chain_order_finish_barrier_and_aggregate() {
+        let threads = Rc::new(RefCell::new(Vec::new()));
+        let ops: Vec<Box<dyn Operator>> = vec![
+            Box::new(Passthrough {
+                status: 0,
+                threads: Rc::clone(&threads),
+            }),
+            Box::new(CollectBarrier {
+                records: Vec::new(),
+                threads: Rc::clone(&threads),
+            }),
+            Box::new(Aggregate {
+                count: 0,
+                emitted: false,
+                threads: Rc::clone(&threads),
+            }),
+        ];
+        let out = run_chain(b"b\na\nc\n", ops);
+        assert_eq!(out, b"3\n");
+        let first = threads.borrow()[0];
+        assert!(threads.borrow().iter().all(|id| *id == first));
+    }
+
+    #[test]
+    fn early_stop_runs_downstream_finish_and_stops_input() {
+        let stopped = Rc::new(RefCell::new(false));
+        let threads = Rc::new(RefCell::new(Vec::new()));
+        let ops: Vec<Box<dyn Operator>> = vec![
+            Box::new(HeadMock {
+                remaining: 2,
+                stopped_early: Rc::clone(&stopped),
+            }),
+            Box::new(Aggregate {
+                count: 0,
+                emitted: false,
+                threads: Rc::clone(&threads),
+            }),
+        ];
+        let out = run_chain(b"1\n2\n3\n4\n", ops);
+        assert_eq!(out, b"2\n");
+        assert!(*stopped.borrow());
+        assert!(threads.borrow().len() == 1);
+    }
+
+    #[test]
+    fn last_stage_status_overrides_earlier_status() {
+        let threads = Rc::new(RefCell::new(Vec::new()));
+        let mut chain = FusedChain::new(vec![
+            Box::new(Passthrough {
+                status: 1,
+                threads: Rc::clone(&threads),
+            }),
+            Box::new(Passthrough {
+                status: 0,
+                threads: Rc::clone(&threads),
+            }),
+        ]);
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 8);
+        let outcome = chain.push(
+            Record {
+                bytes: b"x",
+                terminated: true,
+            },
+            &mut sink,
+        );
+        assert!(outcome.is_ok());
+        chain.finish(&mut sink).expect("finish");
+        assert_eq!(chain.stage_statuses(), vec![1, 0]);
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 8);
+        chain.finish(&mut sink).expect("finish");
+        let _ = sink.finish().expect("finish");
+    }
+
+    #[test]
+    fn error_maps_to_stage_position() {
+        let op_threads = Rc::new(RefCell::new(Vec::new()));
+        let ops: Vec<Box<dyn Operator>> = vec![
+            Box::new(Passthrough {
+                status: 0,
+                threads: op_threads,
+            }),
+            Box::new(ErrorOp),
+        ];
+        let dir = std::env::temp_dir().join(format!("pj-engine-err-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("in");
+        std::fs::write(&file, b"a\n").expect("write");
+        let mut input = Input::open(&Source::Files(vec![file])).expect("open");
+        let mut chain = FusedChain::new(ops);
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 8);
+        let result = execute_chain(&mut input, &mut chain, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Operator { stage: 2, .. })
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_input_runs_finish() {
+        let threads = Rc::new(RefCell::new(Vec::new()));
+        let ops: Vec<Box<dyn Operator>> = vec![Box::new(Aggregate {
+            count: 0,
+            emitted: false,
+            threads,
+        })];
+        let out = run_chain(b"", ops);
+        assert_eq!(out, b"0\n");
+    }
+
+    #[test]
+    fn no_os_pipe_or_process_across_sort_barrier() {
+        let threads = Rc::new(RefCell::new(Vec::new()));
+        let dir = std::env::temp_dir().join(format!("pj-engine-barrier-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("in");
+        std::fs::write(&path, b"z\na\nm\n").expect("write");
+        let before_pid = std::process::id();
+        let ops: Vec<Box<dyn Operator>> = vec![
+            Box::new(Passthrough {
+                status: 0,
+                threads: Rc::clone(&threads),
+            }),
+            Box::new(CollectBarrier {
+                records: Vec::new(),
+                threads: Rc::clone(&threads),
+            }),
+            Box::new(Aggregate {
+                count: 0,
+                emitted: false,
+                threads: Rc::clone(&threads),
+            }),
+        ];
+        let out = run_chain_file(&path, ops);
+        assert_eq!(std::process::id(), before_pid);
+        assert_eq!(out, b"3\n");
+        let seen = threads.borrow();
+        assert_eq!(seen.len(), 7);
+        assert!(seen.iter().all(|id| *id == seen[0]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_chain_file(path: &std::path::Path, ops: Vec<Box<dyn Operator>>) -> Vec<u8> {
+        let mut input = Input::open(&Source::Files(vec![path.to_path_buf()])).expect("open");
+        let mut chain = FusedChain::new(ops);
+        let mut sink = OutputWriter::with_capacity(Vec::new(), 8);
+        let _ = execute_chain(&mut input, &mut chain, &mut sink).expect("execute");
+        sink.finish().expect("finish")
+    }
+}

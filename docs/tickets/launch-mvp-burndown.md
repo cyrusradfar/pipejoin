@@ -16,8 +16,8 @@
 | PJ-004 | Pipeline lexer and fallback detection | 3 | PJ-003 | ✅ Done | ✅ | ✅ | 60168c2 | — |
 | PJ-005 | Typed IR, input-profile lowering, pass framework | 3 | PJ-001 | ✅ Done | ✅ | ✅ | 297172c | — |
 | PJ-006 | Command adapter registry | 2 | PJ-004, PJ-005 | ✅ Done | ✅ | ✅ | b9af35f | — |
-| PJ-007 | Input, line scanner, buffered output | 3 | PJ-001 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-008 | Fused operator engine and exit semantics | 3 | PJ-005, PJ-007 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-007 | Input, line scanner, buffered output | 3 | PJ-001 | ✅ Done | ✅ | ✅ | 148ce90 | — |
+| PJ-008 | Fused operator engine and exit semantics | 3 | PJ-005, PJ-007 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-009 | `cat` source and identity | 2 | PJ-006, PJ-007, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-010 | `grep` literal filter | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-011 | `cut` field projector | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
