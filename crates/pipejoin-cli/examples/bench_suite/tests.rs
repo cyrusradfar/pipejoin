@@ -363,6 +363,30 @@ fn explain_drift_fails_plan_gate() {
 }
 
 #[test]
+fn deliberate_plan_edit_fails_gate() {
+    let temp = match TempRoot::new("plan-edit") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    // Fake explain reports 1 Tier 1 stage; the edited manifest expects 2.
+    let mut plan = pass_plan("cat {file} | wc -l", "self_test", "pass");
+    plan.tier1 = 2;
+    let script = match write_fake_manifests(temp.path(), &plan) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    let error = run_suite(&config_for(&temp, script)).err();
+    let Some(error) = error else {
+        panic!("expected plan gate failure after plan edit");
+    };
+    assert!(error.contains("plan gate mismatch"), "error: {error}");
+    assert!(
+        error.contains("tier1_stages expected=2 observed=1"),
+        "error: {error}"
+    );
+}
+
+#[test]
 fn whole_fallback_explain_passes_without_summary_counters() {
     let temp = match TempRoot::new("whole-fallback") {
         Ok(temp) => temp,
