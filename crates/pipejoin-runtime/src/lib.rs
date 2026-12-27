@@ -5,6 +5,7 @@ mod error;
 mod input;
 mod output;
 mod parallel;
+mod parallel_sort;
 
 pub use engine::{FusedChain, RunOutcome, execute_chain};
 pub use error::RuntimeError;

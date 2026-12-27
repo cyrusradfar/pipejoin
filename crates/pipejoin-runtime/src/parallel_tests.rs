@@ -46,11 +46,12 @@ fn planned_ir(pipeline: &str, profile: &InputProfile) -> PipelineIr {
     PassManager::new().run(lowered).expect("passes")
 }
 
-fn run_with(
+fn run_with_thresholds(
     ir: &PipelineIr,
     profile: &InputProfile,
     file: &std::path::Path,
     jobs: usize,
+    thresholds: ParallelThresholds,
     spawn_failure: Option<usize>,
 ) -> (Vec<u8>, PipelineOutcome) {
     let mut input =
@@ -62,16 +63,26 @@ fn run_with(
             profile,
             &mut input,
             jobs,
-            SMALL,
+            thresholds,
             &mut sink,
             spawn_failure,
         )
         .expect("execute")
     } else {
-        execute_planned(ir, profile, &mut input, jobs, SMALL, &mut sink).expect("execute")
+        execute_planned(ir, profile, &mut input, jobs, thresholds, &mut sink).expect("execute")
     };
     let bytes = sink.finish().expect("finish");
     (bytes, outcome)
+}
+
+fn run_with(
+    ir: &PipelineIr,
+    profile: &InputProfile,
+    file: &std::path::Path,
+    jobs: usize,
+    spawn_failure: Option<usize>,
+) -> (Vec<u8>, PipelineOutcome) {
+    run_with_thresholds(ir, profile, file, jobs, SMALL, spawn_failure)
 }
 
 fn run_pipeline(pipeline: &str, data: &[u8], jobs: usize) -> (Vec<u8>, PipelineOutcome) {
@@ -387,4 +398,287 @@ fn first_stage_sort_with_empty_prefix_is_serial_until_parallel_sort() {
     assert_eq!(out, host_out);
     assert_eq!(outcome.exit_status(), host_status);
     assert!(!outcome.used_parallel_prefix);
+}
+
+fn run_sort_case(
+    pipeline: &str,
+    data: &[u8],
+    thresholds: ParallelThresholds,
+) -> (PipelineOutcome, PipelineOutcome, Vec<u8>) {
+    let profile = profile_for(data, true);
+    let ir = planned_ir(pipeline, &profile);
+    let (dir, file) = temp_file("sort", data);
+    let (serial_out, serial) = run_with_thresholds(&ir, &profile, &file, 1, thresholds, None);
+    let (parallel_out, parallel) = run_with_thresholds(&ir, &profile, &file, 4, thresholds, None);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (host_out, host_status) = run_host(pipeline, data);
+    assert_eq!(
+        parallel_out, serial_out,
+        "serial/parallel mismatch for {pipeline}"
+    );
+    assert_eq!(parallel_out, host_out, "host mismatch for {pipeline}");
+    assert_eq!(parallel.exit_status(), host_status, "status for {pipeline}");
+    assert_eq!(
+        serial.exit_status(),
+        host_status,
+        "serial status for {pipeline}"
+    );
+    (serial, parallel, parallel_out)
+}
+
+fn line_count(data: &[u8]) -> usize {
+    memchr::memchr_iter(b'\n', data).count()
+}
+
+fn record_stats(input: &[u8]) -> (usize, usize) {
+    let lines = line_count(input);
+    let trailing = input.last().is_some_and(|byte| *byte != b'\n');
+    let bytes = input.iter().filter(|byte| **byte != b'\n').count();
+    (lines + usize::from(trailing), bytes)
+}
+
+fn check_sort_case(pipeline: &str, input: &[u8]) {
+    let (records, bytes) = record_stats(input);
+    let (serial, parallel, _) = run_sort_case(pipeline, input, SMALL);
+    assert!(!serial.used_parallel_sort, "{pipeline}");
+    let expect_parallel = records >= 2 && bytes >= 1;
+    if expect_parallel {
+        assert!(
+            parallel.used_parallel_sort,
+            "expected parallel sort for {pipeline} input {input:?}"
+        );
+    } else {
+        assert!(
+            !parallel.used_parallel_sort,
+            "unexpected parallel sort for {pipeline} input {input:?}"
+        );
+    }
+}
+
+#[test]
+fn parallel_sort_flags_match_serial_and_host() {
+    let pipelines = [
+        "sort",
+        "sort -n",
+        "sort -nr",
+        "sort -r",
+        "sort -u",
+        "sort -nu",
+        "sort -ru",
+        "sort -nru",
+    ];
+    let inputs: &[&[u8]] = &[
+        b"b\na\nc\n",
+        b"10\n2\n-1\n-10\n3.5\n0\n",
+        b"2 c\n2 a\n2 b\n",
+        b"  2\n1\n\t3\n",
+        b"1.5\n1.50\n1.05\n.5\n0.5\n",
+        b"b\na\nb\na\nc\n",
+        b"a\naa\nab\na-\n",
+        b"  2\n\t3\n\x0b4\n\x0c5\n\r6\n7\n",
+        b"9007199254740993\n9007199254740992\n",
+        b"001.50\n1.5\n01.500\n",
+        b"+3\n2\n-4\n",
+        b"2abc\n2xyz\n10\n",
+        b"b\na",
+        b"",
+        b"single\n",
+        b"same\nsame\n",
+        b"c\nb\na\nd\n",
+    ];
+    for pipeline in pipelines {
+        for input in inputs {
+            check_sort_case(pipeline, input);
+        }
+    }
+}
+
+struct SortLcg {
+    state: u64,
+}
+
+impl SortLcg {
+    fn next(&mut self) -> u64 {
+        self.state = self
+            .state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.state >> 16
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        usize::try_from(self.next() % (limit as u64)).unwrap_or(0)
+    }
+}
+
+fn random_sort_bytes(seed: u64, lines: usize) -> Vec<u8> {
+    const TOKENS: &[&str] = &[
+        "",
+        " ",
+        "\t",
+        "-",
+        "+",
+        ".",
+        "0",
+        "00",
+        "2",
+        "2x",
+        "10",
+        "-3",
+        "+4",
+        "1.5",
+        ".5",
+        "007",
+        "abc",
+        "xyz",
+        "nan",
+        "9007199254740993",
+        "1e3",
+        " 2",
+        "- 2",
+    ];
+    let mut rng = SortLcg { state: seed };
+    let mut data = Vec::new();
+    for line in 0..lines {
+        let parts = 1 + rng.below(3);
+        for _ in 0..parts {
+            data.extend_from_slice(TOKENS[rng.below(TOKENS.len())].as_bytes());
+        }
+        if line + 1 < lines || rng.below(3) != 0 {
+            data.push(b'\n');
+        }
+    }
+    data
+}
+
+#[test]
+fn parallel_sort_randomized_small_thresholds_match_host() {
+    for pipeline in [
+        "sort",
+        "sort -r",
+        "sort -u",
+        "sort -n",
+        "sort -nr",
+        "sort -nu",
+        "sort -nru",
+        "sort -ru",
+    ] {
+        for seed in 1..=4_u64 {
+            let data = random_sort_bytes(seed * 131 + 7, 36);
+            let (serial, parallel, output) = run_sort_case(pipeline, &data, SMALL);
+            assert!(!serial.used_parallel_sort);
+            assert!(parallel.used_parallel_sort, "seed {seed} {pipeline}");
+            assert!(line_count(&output) >= 2);
+        }
+    }
+}
+
+#[test]
+fn parallel_sort_threshold_and_jobs_instrumentation() {
+    let thresholds = ParallelThresholds {
+        prefix_min_bytes: 1,
+        sort_min_bytes: 50,
+    };
+    let below = b"short\nlines\n";
+    let (serial, parallel, _) = run_sort_case("sort", below, thresholds);
+    assert!(!serial.used_parallel_sort);
+    assert!(!parallel.used_parallel_sort);
+    let at = format!("{}\n{}\n", "a".repeat(25), "b".repeat(25));
+    let (_, parallel, output) = run_sort_case("sort", at.as_bytes(), thresholds);
+    assert!(parallel.used_parallel_sort);
+    assert_eq!(output, at.as_bytes());
+    let above = format!(
+        "{}\n{}\n{}\n",
+        "c".repeat(20),
+        "a".repeat(20),
+        "b".repeat(20)
+    );
+    let (_, parallel, _) = run_sort_case("sort", above.as_bytes(), thresholds);
+    assert!(parallel.used_parallel_sort);
+}
+
+fn prefixed_sort_input() -> Vec<u8> {
+    let mut data = Vec::new();
+    for index in 0..200 {
+        let key = (index * 37) % 200;
+        data.extend_from_slice(format!("a:{key:03}\n").as_bytes());
+    }
+    data
+}
+
+#[test]
+fn parallel_sort_after_parallel_prefix_matches_host() {
+    let data = prefixed_sort_input();
+    let profile = profile_for(&data, true);
+    let ir = planned_ir("grep a | sort -n", &profile);
+    let (dir, file) = temp_file("prefixsort", &data);
+    let (serial_out, serial) = run_with_thresholds(&ir, &profile, &file, 1, SMALL, None);
+    let (parallel_out, parallel) = run_with_thresholds(&ir, &profile, &file, 4, SMALL, None);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (host_out, host_status) = run_host("grep a | sort -n", &data);
+    assert_eq!(parallel_out, serial_out);
+    assert_eq!(parallel_out, host_out);
+    assert_eq!(parallel.exit_status(), host_status);
+    assert!(parallel.used_parallel_prefix);
+    assert!(parallel.used_parallel_sort);
+    assert!(!serial.used_parallel_prefix);
+    assert!(!serial.used_parallel_sort);
+}
+
+#[test]
+fn parallel_sort_before_head_stops_early() {
+    let data = prefixed_sort_input();
+    let (serial, parallel, output) = run_sort_case("sort | head -n 2", &data, SMALL);
+    assert!(parallel.used_parallel_sort);
+    assert!(!parallel.used_parallel_prefix);
+    assert_eq!(parallel.exit_status(), 0);
+    assert!(!serial.used_parallel_sort);
+    assert_eq!(output, b"a:000\na:001\n");
+}
+
+fn large_sort_input() -> Vec<u8> {
+    let mut state = 0x1234_5678_9abc_def0_u64;
+    let target = 9 * 1024 * 1024;
+    let mut data = Vec::with_capacity(target + 100);
+    while data.len() < target {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let key = state % 10_000_000;
+        data.extend_from_slice(
+            format!("{key:07}-payload-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n").as_bytes(),
+        );
+    }
+    data
+}
+
+fn assert_large_sort_parity(
+    serial_out: &[u8],
+    parallel_out: &[u8],
+    host_out: &[u8],
+    serial: &PipelineOutcome,
+    parallel: &PipelineOutcome,
+) {
+    assert_eq!(parallel_out, serial_out);
+    assert_eq!(parallel_out, host_out);
+    assert_eq!(parallel.exit_status(), 0);
+    assert_eq!(serial.exit_status(), 0);
+    assert!(parallel.used_parallel_sort);
+    assert!(!parallel.used_parallel_prefix);
+    assert!(!serial.used_parallel_sort);
+}
+
+#[test]
+fn parallel_sort_large_first_stage_empty_prefix_matches_host() {
+    let data = large_sort_input();
+    assert!(data.len() >= 8 * 1024 * 1024);
+    let profile = profile_for(&data, true);
+    let ir = planned_ir("sort", &profile);
+    let (dir, file) = temp_file("bigsort", &data);
+    let thresholds = ParallelThresholds::default();
+    let (serial_out, serial) = run_with_thresholds(&ir, &profile, &file, 1, thresholds, None);
+    let (parallel_out, parallel) = run_with_thresholds(&ir, &profile, &file, 4, thresholds, None);
+    let (host_out, _) = run_host("sort", &data);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_large_sort_parity(&serial_out, &parallel_out, &host_out, &serial, &parallel);
 }

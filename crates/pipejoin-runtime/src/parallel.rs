@@ -1,5 +1,6 @@
 //! Data-parallel fused prefix executor with bounded ordered collection.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
@@ -11,6 +12,7 @@ use pipejoin_ops::{Emit, Flow, Operator, OperatorError, Record, build_operator};
 use crate::engine::{FusedChain, execute_chain};
 use crate::error::RuntimeError;
 use crate::input::{Input, ScanFlow, scan_slice};
+use crate::parallel_sort::ParallelSortOp;
 
 /// Target byte size of one ordered worker output batch.
 pub const PREFIX_BATCH_BYTES: usize = 256 * 1024;
@@ -28,6 +30,8 @@ pub struct PipelineOutcome {
     pub stopped: bool,
     /// Whether the parallel prefix path ran.
     pub used_parallel_prefix: bool,
+    /// Whether any eligible sort actually used the parallel sort path.
+    pub used_parallel_sort: bool,
     /// Number of input chunks processed by the parallel prefix (0 when serial).
     pub chunks: usize,
 }
@@ -149,16 +153,41 @@ fn build_operators(
     Ok(operators)
 }
 
-fn all_stage_ops(ir: &PipelineIr) -> Result<Vec<StageOp>, RuntimeError> {
+fn build_execution_operators(
+    entries: &[(usize, StageOp)],
+    stage_offset: usize,
+    plan: &ParallelPlan,
+    sort_flag: &Arc<AtomicBool>,
+) -> Result<Vec<Box<dyn Operator>>, RuntimeError> {
+    let mut operators: Vec<Box<dyn Operator>> = Vec::with_capacity(entries.len());
+    for (index, (origin, op)) in entries.iter().enumerate() {
+        let stage = stage_offset + index + 1;
+        let built: Result<Box<dyn Operator>, OperatorError> = match op {
+            StageOp::Sort(spec) if plan.is_enabled() && plan.parallel_sort.contains(origin) => {
+                Ok(Box::new(ParallelSortOp::new(
+                    *spec,
+                    plan.jobs,
+                    plan.thresholds.sort_min_bytes,
+                    Arc::clone(sort_flag),
+                )))
+            }
+            _ => build_operator(op),
+        };
+        operators.push(built.map_err(|error| operator_error(error, stage))?);
+    }
+    Ok(operators)
+}
+
+fn all_stage_entries(ir: &PipelineIr) -> Result<Vec<(usize, StageOp)>, RuntimeError> {
     if ir.is_whole_fallback() {
         return Err(RuntimeError::Internal(
             "whole-pipeline fallback requires host orchestrator".to_owned(),
         ));
     }
-    let mut ops = Vec::with_capacity(ir.items.len());
+    let mut entries = Vec::with_capacity(ir.items.len());
     for item in &ir.items {
         match item {
-            PlanItem::Stage(stage) => ops.push(stage.op.clone()),
+            PlanItem::Stage(stage) => entries.push((stage.origin, stage.op.clone())),
             PlanItem::Opaque(_) => {
                 return Err(RuntimeError::Internal(
                     "opaque stage requires hybrid fallback orchestrator".to_owned(),
@@ -166,7 +195,7 @@ fn all_stage_ops(ir: &PipelineIr) -> Result<Vec<StageOp>, RuntimeError> {
             }
         }
     }
-    Ok(ops)
+    Ok(entries)
 }
 
 fn split_chunks(data: &[u8], workers: usize) -> Vec<Chunk> {
@@ -444,10 +473,12 @@ fn aggregate_prefix_statuses(ops: &[StageOp], chunk_statuses: &[Option<Vec<i32>>
 
 fn execute_parallel_attempt(
     ir: &PipelineIr,
+    entries: &[(usize, StageOp)],
     plan: &ParallelPlan,
     input: &mut Input,
     sink: &mut dyn Emit,
     spawn_failure_after: Option<usize>,
+    sort_flag: &Arc<AtomicBool>,
 ) -> Result<Option<PipelineOutcome>, RuntimeError> {
     let workers = plan.jobs.max(1);
     let Some(data) = input.regular_bytes() else {
@@ -461,15 +492,19 @@ fn execute_parallel_attempt(
     if prefix_count == 0 {
         return Ok(None);
     }
-    let all_ops = all_stage_ops(ir)?;
-    let prefix_ops = all_ops[..prefix_count].to_vec();
-    let remaining_ops = all_ops[prefix_count..].to_vec();
-    let serial_chain = if remaining_ops.is_empty() {
+    let prefix_ops: Vec<StageOp> = entries[..prefix_count]
+        .iter()
+        .map(|(_, op)| op.clone())
+        .collect();
+    let remaining_entries = &entries[prefix_count..];
+    let serial_chain = if remaining_entries.is_empty() {
         None
     } else {
-        Some(FusedChain::new(build_operators(
-            &remaining_ops,
+        Some(FusedChain::new(build_execution_operators(
+            remaining_entries,
             prefix_count,
+            plan,
+            sort_flag,
         )?))
     };
     let worker_count = workers.min(chunks.len()).max(1);
@@ -559,6 +594,7 @@ fn execute_parallel_attempt(
             stage_statuses,
             stopped,
             used_parallel_prefix: true,
+            used_parallel_sort: sort_flag.load(Ordering::Acquire),
             chunks: chunks.len(),
         }))
     })?;
@@ -566,12 +602,13 @@ fn execute_parallel_attempt(
 }
 
 fn execute_serial_all(
-    ir: &PipelineIr,
+    entries: &[(usize, StageOp)],
+    plan: &ParallelPlan,
+    sort_flag: &Arc<AtomicBool>,
     input: &mut Input,
     sink: &mut dyn Emit,
 ) -> Result<PipelineOutcome, RuntimeError> {
-    let ops = all_stage_ops(ir)?;
-    let operators = build_operators(&ops, 0)?;
+    let operators = build_execution_operators(entries, 0, plan, sort_flag)?;
     let mut chain = FusedChain::new(operators);
     let outcome = execute_chain(input, &mut chain, sink)?;
     Ok(PipelineOutcome {
@@ -579,6 +616,7 @@ fn execute_serial_all(
         stage_statuses: outcome.stage_statuses,
         stopped: outcome.stopped,
         used_parallel_prefix: false,
+        used_parallel_sort: sort_flag.load(Ordering::Acquire),
         chunks: 0,
     })
 }
@@ -592,15 +630,23 @@ fn execute_planned_inner(
     sink: &mut dyn Emit,
     spawn_failure_after: Option<usize>,
 ) -> Result<PipelineOutcome, RuntimeError> {
-    let _ = all_stage_ops(ir)?;
+    let entries = all_stage_entries(ir)?;
     let plan = plan_parallelism(ir, profile, jobs.max(1), &thresholds);
+    let sort_flag = Arc::new(AtomicBool::new(false));
     if plan.is_enabled()
-        && let Some(outcome) =
-            execute_parallel_attempt(ir, &plan, input, sink, spawn_failure_after)?
+        && let Some(outcome) = execute_parallel_attempt(
+            ir,
+            &entries,
+            &plan,
+            input,
+            sink,
+            spawn_failure_after,
+            &sort_flag,
+        )?
     {
         return Ok(outcome);
     }
-    execute_serial_all(ir, input, sink)
+    execute_serial_all(&entries, &plan, &sort_flag, input, sink)
 }
 
 /// Execute with an injected spawn-failure point (test-only).
