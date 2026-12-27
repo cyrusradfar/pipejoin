@@ -7,6 +7,7 @@
 #[path = "../../../../benchmarks/common.rs"]
 mod common;
 
+mod census;
 mod constants;
 mod model;
 mod plan;
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use runner::SuiteConfig;
 
 fn usage() -> &'static str {
-    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report> [flags]"
+    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report|census> [flags]"
 }
 
 fn main() {
@@ -50,6 +51,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "smoke" => runner::run_suite(&parse_suite_config(rest, true)?),
         "run" => runner::run_suite(&parse_suite_config(rest, false)?),
         "report" => report::run_report(rest),
+        "census" => census::run_census(rest),
         other => Err(format!("unknown subcommand {other:?}; {}", usage())),
     }
 }

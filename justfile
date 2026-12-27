@@ -64,6 +64,10 @@ bench-suite-report *args:
     cargo build --release --locked -p pipejoin-cli --example bench_suite
     ./scripts/bench-suite.sh report {{args}}
 
+bench-suite-census:
+    cargo build --release --locked -p pipejoin-cli --example bench_suite
+    ./scripts/bench-suite.sh census
+
 demo:
     cargo build --release --locked
     ./scripts/demo.sh

@@ -4,7 +4,7 @@
 **Design:** `docs/design/benchmark-suite.md`
 **Tickets:** `docs/tickets/benchmark-suite.md`
 **Total Story Points:** 51
-**Status:** IN PROGRESS — 13/19 tickets, 34/51 SP
+**Status:** IN PROGRESS — 14/19 tickets, 37/51 SP
 
 ## Story Point Breakdown
 
@@ -22,8 +22,8 @@
 | PJ-110 | Docker image, pinned toolchain, offline smoke | 3 | PJ-102, PJ-103 | ✅ Done | ✅ | ✅ | 2166faa | — |
 | PJ-111 | Docker full runner: container-local data, checksums, metadata | 3 | PJ-110, PJ-105..PJ-109 | ✅ Done | ✅ | ✅ | e1a4ffc | — |
 | PJ-112 | Shared validated model and multi-host Markdown report v1 | 3 | PJ-106..PJ-109 | ✅ Done | ✅ | ✅ | b5252d4 | — |
-| PJ-113 | CI smoke, recipes, runbook v1 | 2 | PJ-103, PJ-110, PJ-112 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-114 | Static routing census from pinned sources | 3 | PJ-102, PJ-104 | ⬜ Planned | — | — | — | — |
+| PJ-113 | CI smoke, recipes, runbook v1 | 2 | PJ-103, PJ-110, PJ-112 | ✅ Done | ✅ | ✅ | 7598bb0 | — |
+| PJ-114 | Static routing census from pinned sources | 3 | PJ-102, PJ-104 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-115 | Coding command-mix replay and modeled savings | 3 | PJ-106..PJ-109, PJ-114 | ⬜ Planned | — | — | — | — |
 | PJ-116 | Savings calculator, sensitivity, report integration | 3 | PJ-112, PJ-115 | ⬜ Planned | — | — | — | — |
 | PJ-117 | Presentation dataset export, data dictionary, chart specs | 3 | PJ-112, PJ-114, PJ-115, PJ-116 | ⬜ Planned | — | — | — | — |

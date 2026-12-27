@@ -1797,6 +1797,11 @@ pub(crate) fn cut_at_last_newline(
     Ok(u64::try_from(end).unwrap_or(0))
 }
 
+/// Current UTC date (`YYYY-MM-DD`) from the system clock.
+pub(crate) fn today_utc() -> String {
+    utc_now().chars().take(10).collect()
+}
+
 /// Hash a file with the shared pure-std SHA-256 implementation.
 pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
     common::sha256_file_hex(path)
