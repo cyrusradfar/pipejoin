@@ -199,13 +199,27 @@ const FISH_HOOK: &str = r#"if status is-interactive
     end
     functions -e _pj_postexec 2>/dev/null
     function _pj_postexec --on-event fish_postexec
+        if string match -qr '^[0-3]\.' -- "$FISH_VERSION"
+            builtin history merge 2>/dev/null
+        end
         if set -q _pj_synthetic_line
             set -l synthetic $_pj_synthetic_line
             set -l original $_pj_original_line
             set -e _pj_synthetic_line
             set -e _pj_original_line
             history delete --exact --case-sensitive -- "$synthetic"
-            history append -- "$original"
+            if string match -qr '^[0-3]\.' -- "$FISH_VERSION"
+                set -l escaped (string replace -a -- '\\' '\\\\' "$original" | string collect)
+                set -l history_name fish
+                if set -q fish_history; and test -n "$fish_history"
+                    set history_name $fish_history
+                end
+                set -l history_file "$__fish_user_data_dir/$history_name"_history
+                echo "- cmd: $escaped" >> "$history_file"
+                echo "  when: "(date +%s) >> "$history_file"
+            else
+                history append -- "$original"
+            end
         end
     end
     bind \r _pj_accept_line

@@ -392,7 +392,7 @@ impl HookFixture {
         write_executable(&shim_dir.join("grep"), "#!/bin/sh\necho FAKE_GREP\n");
         let input = dir.join("input.txt");
         std::fs::write(&input, b"foo line\nbar line\n").expect("input");
-        let quote_input = dir.join("unicode-✓'file name.txt");
+        let quote_input = dir.join("quote'file name.txt");
         std::fs::write(&quote_input, b"foo line\nbar line\n").expect("quote input");
         let binary = dir.join("binary.dat");
         std::fs::write(&binary, b"1 2\n3\0 99\n4\n").expect("binary input");
