@@ -208,6 +208,19 @@ pub(crate) fn explain_pipeline(pipeline: &str, jobs: usize) -> String {
     render_explain(pipeline, &planned.ir, None, &planned.parallel)
 }
 
+/// Produce `--explain` output for whole-pipeline fallback without probing input.
+#[must_use]
+pub(crate) fn explain_whole_fallback(pipeline: &str, detail: Option<&str>, jobs: usize) -> String {
+    let ir = PipelineIr::whole_fallback(pipeline, detail.map(str::to_owned));
+    let parallel = plan_parallelism(
+        &ir,
+        &InputProfile::Streamed,
+        jobs,
+        &ParallelThresholds::default(),
+    );
+    render_explain(pipeline, &ir, None, &parallel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

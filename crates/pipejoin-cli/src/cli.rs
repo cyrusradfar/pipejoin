@@ -2,8 +2,10 @@
 
 use std::ffi::{OsStr, OsString};
 
+use std::process::Command;
+
 use pipejoin_ir::PlanItem;
-use pipejoin_runtime::{Input, OutputWriter, execute_planned};
+use pipejoin_runtime::{Input, OutputWriter, execute_hybrid, execute_planned};
 
 /// Maximum worker count accepted by `--jobs`.
 pub const MAX_JOBS: u16 = 256;
@@ -185,11 +187,35 @@ fn has_unsupported_items(planned: &crate::explain::PlannedPipeline) -> bool {
             .any(|item| matches!(item, PlanItem::Opaque(_)))
 }
 
-fn execute_supported_plan(planned: &crate::explain::PlannedPipeline, jobs: usize) -> i32 {
-    if has_unsupported_items(planned) {
-        eprintln!("pj: fallback orchestrator is wired by PJ-023");
-        return 1;
+fn process_exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(1)
+}
+
+fn run_shell_pipeline(pipeline: &str) -> i32 {
+    match Command::new("/bin/sh").arg("-c").arg(pipeline).status() {
+        Ok(status) => process_exit_code(status),
+        Err(error) => {
+            eprintln!("pj: {error}");
+            1
+        }
     }
+}
+
+fn execute_fallback_plan(ir: &pipejoin_ir::PipelineIr) -> i32 {
+    match execute_hybrid(ir) {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("pj: {error}");
+            1
+        }
+    }
+}
+
+fn execute_supported_plan(planned: &crate::explain::PlannedPipeline, jobs: usize) -> i32 {
     let mut input = match Input::open(&planned.ir.source) {
         Ok(input) => input,
         Err(error) => {
@@ -235,12 +261,30 @@ fn run_action(options: &CliOptions) -> i32 {
         }
         CliAction::Run { pipeline, explain } => {
             let jobs = effective_jobs(options.jobs);
+            if !crate::locale::locale_gate(|key| std::env::var_os(key)) {
+                if *explain {
+                    let text = crate::explain::explain_whole_fallback(
+                        pipeline,
+                        Some("non-C locale"),
+                        jobs,
+                    );
+                    print!("{text}");
+                    return 0;
+                }
+                return run_shell_pipeline(pipeline);
+            }
             if *explain {
                 let text = crate::explain::explain_pipeline(pipeline, jobs);
                 print!("{text}");
                 return 0;
             }
             let planned = crate::explain::plan_pipeline(pipeline, jobs);
+            if planned.ir.is_whole_fallback() {
+                return run_shell_pipeline(pipeline);
+            }
+            if has_unsupported_items(&planned) {
+                return execute_fallback_plan(&planned.ir);
+            }
             execute_supported_plan(&planned, jobs)
         }
     }

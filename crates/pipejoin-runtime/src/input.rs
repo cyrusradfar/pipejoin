@@ -45,7 +45,7 @@ pub struct StreamInput {
     stdin_mode: bool,
     stdin_done: bool,
     pending_paths: VecDeque<PathBuf>,
-    reader: Option<Box<dyn Read>>,
+    reader: Option<Box<dyn Read + Send>>,
     status: i32,
 }
 
@@ -68,6 +68,16 @@ impl StreamInput {
             stdin_done: false,
             pending_paths: paths.into(),
             reader: None,
+            status: 0,
+        }
+    }
+
+    fn from_reader(reader: Box<dyn Read + Send>) -> Self {
+        Self {
+            stdin_mode: false,
+            stdin_done: false,
+            pending_paths: VecDeque::new(),
+            reader: Some(reader),
             status: 0,
         }
     }
@@ -182,6 +192,12 @@ impl Input {
                 .unwrap_or_else(|| Self::Stream(StreamInput::from_paths(Vec::new())))),
             Source::Files(files) => open_files(files),
         }
+    }
+
+    /// Build an input backed by an arbitrary pipe/reader stream.
+    #[must_use]
+    pub fn from_reader(reader: Box<dyn Read + Send>) -> Self {
+        Self::Stream(StreamInput::from_reader(reader))
     }
 
     /// Borrow the mmap bytes of a single regular input, if available.
