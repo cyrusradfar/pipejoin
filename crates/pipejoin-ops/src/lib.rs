@@ -10,6 +10,7 @@ mod grep;
 mod head;
 mod operator;
 mod operator_build;
+mod sed;
 mod sort;
 mod tail;
 mod tr;

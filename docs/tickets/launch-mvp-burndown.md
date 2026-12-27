@@ -26,8 +26,8 @@
 | PJ-014 | `uniq` and `wc -l` aggregates | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 95c8662 | — |
 | PJ-015 | `head` limit operator | 1 | PJ-008 | ✅ Done | ✅ | ✅ | 1d05588 | — |
 | PJ-016 | `tail` window operator | 1 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 750b2e2 | — |
-| PJ-017 | `tr` byte translator | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-018 | `sed -n` line-range selector | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-017 | `tr` byte translator | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 41401a9 | — |
+| PJ-018 | `sed -n` line-range selector | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-019 | `jq -r` simple path projection | 3 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-020 | `--explain` renderer | 2 | PJ-005, PJ-006 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-021 | Data-parallel fused chunk executor | 3 | PJ-003, PJ-007, PJ-008, PJ-010..PJ-012, PJ-017, PJ-019, PJ-020 | ⏳ Pending | ❌ | ❌ | — | — |

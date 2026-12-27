@@ -989,4 +989,87 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn sed_range_parity_matches_host() {
+        let cases: &[(&str, &[u8])] = &[
+            ("sed -n '1p'", b"a\nb\nc\n"),
+            ("sed -n '2p'", b"a\nb\nc\n"),
+            ("sed -n '2,3p'", b"a\nb\nc\nd\n"),
+            ("sed -n '2,2p'", b"a\nb\nc\n"),
+            ("sed -n '1,10p'", b"a\nb\n"),
+            ("sed -n '3,5p'", b"a\nb\n"),
+            ("sed -n '1p'", b""),
+            ("sed -n '1p'", b"\n"),
+            ("sed -n '2,3p'", b"\n\n\n"),
+            ("sed -n '1p'", b"a"),
+            ("sed -n '2p'", b"a\nb"),
+            ("sed -n '2,3p'", b"a\nb\nc"),
+            ("sed -n '1p'", b"a\0b\nc\n"),
+            ("sed -n '2p'", b"a\0b\nc\n"),
+            ("sed -n '2p'", b"a\nb\0c"),
+            ("sed -n '1,2p'", b"a\r\nb\r\n"),
+            ("sed -n '5,5p'", b"1\n2\n3\n4\n5\n6\n"),
+            ("sed -n '01p'", b"a\nb\n"),
+            ("sed -n '2,3p'", b"a\0b\nc\nd\n"),
+        ];
+        for (pipeline, input) in cases {
+            assert_parity(pipeline, input);
+        }
+        let long = vec![b'x'; 200_000];
+        assert_parity("sed -n '1p'", &long);
+    }
+
+    #[test]
+    fn sed_pipeline_parity() {
+        assert_parity("grep a | sed -n '1p'", b"a1\nb\na2\n");
+        assert_parity("sed -n '1,2p' | sort -r", b"c\nb\na\n");
+        assert_parity("sed -n '2,3p' | wc -l", b"1\n2\n3\n4\n");
+        assert_parity("head -n 3 | sed -n '2,2p'", b"1\n2\n3\n4\n");
+        assert_parity("sed -n '1p' | sed -n '1p'", b"a\nb\n");
+        assert_parity("uniq | sed -n '2,3p'", b"a\na\nb\nc\nc\nd\n");
+    }
+
+    #[test]
+    fn sed_unsupported_forms_fall_back() {
+        for pipe in [
+            "sed -n '2,1p'",
+            "sed -n '0p'",
+            "sed -n '0,2p'",
+            "sed -n '1,$p'",
+            "sed -n '2p;3p'",
+            "sed -n '/x/p'",
+            "sed 's/a/b/'",
+            "sed -n 's/a/b/p'",
+            "sed -n -e '2p'",
+            "sed -e '2p'",
+            "sed -n '2p' file",
+            "sed -i -n '2p'",
+            "sed -n 'p'",
+            "sed -n '2'",
+            "sed -n '2,3'",
+            "sed -n '2P'",
+            "sed -ne '2p'",
+            "sed '2p'",
+            "sed -n '1,2,3p'",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\nb\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        for pipe in [
+            "sed -n '1p'",
+            "sed -n '2p'",
+            "sed -n '2,3p'",
+            "sed -n '2,2p'",
+            "sed -n '01p'",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\nb\n").rows[0].status,
+                RowStatus::Supported,
+                "expected supported for {pipe}"
+            );
+        }
+    }
 }

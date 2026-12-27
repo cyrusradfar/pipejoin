@@ -27,6 +27,7 @@ pub fn build_operator(op: &StageOp) -> Result<Box<dyn Operator>, OperatorError> 
             Ok(Box::new(crate::tail::TailOp::new(*count)))
         }
         StageOp::Map(spec) => Ok(Box::new(crate::tr::TrOp::new(spec)?)),
+        StageOp::Range(range) => Ok(Box::new(crate::sed::RangeOp::new(*range))),
         _ => Err(OperatorError::Message(
             "operator not implemented yet".into(),
         )),
