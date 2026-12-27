@@ -92,42 +92,64 @@
 - **Owner:** orchestrator (systems-architect review)
 - **Scope:**
   - Implement `pipejoin-syntax::lex`: split simple pipelines on unquoted `|`; parse
-    literal words with single quotes, double quotes, backslash escapes; keep raw spans
-    per stage.
-  - Return `WholeFallback` when pipeline contains shell constructs outside the grammar:
-    `&&`, `||`, `;`, `&`, redirections (`>`, `<`), `$(...)`, backticks, unquoted `$`,
-    glob bytes (`*`, `?`, `[`), subshells, comments, malformed quotes.
-  - Allow literal `$` inside single quotes (`awk '{print $1}'`); handle escaped `\$`
-    inside double quotes as literal `$`. `|` inside quotes is data.
-  - Empty/whitespace pipeline returns `Empty` (CLI maps to exit 2).
+    literal words with POSIX single quotes, double quotes, and backslash escapes; keep
+    raw spans per stage. Empty/whitespace input returns `Empty`.
+  - Double-quote escaping follows POSIX: a backslash only escapes `$`, backtick, `"`,
+    `\`, and newline; before other bytes it stays literal. Literal `$` inside single
+    quotes is data (`awk '{print $1}'`); escaped `\$` inside double quotes is literal `$`.
+  - Return `WholeFallback` for shell constructs outside the simple pipeline grammar:
+    unquoted dirty operators (`&&`, `||`, `;`, `&`), redirections (`>`, `<`), `$(...)`,
+    backticks, unquoted `$`, unquoted glob bytes (`*`, `?`, `[`), subshells, comments
+    (`#` at word start), unquoted newline/backslash-newline, unquoted leading `~`, and
+    reserved/compound words (`!`, `{`, `}`, `case`, `do`, `done`, `elif`, `else`, `esac`,
+    `fi`, `for`, `if`, `in`, `then`, `until`, `while`, `select`, `time`, `coproc`,
+    `function`, `[[`, `]]`).
+  - Return `WholeFallback` for malformed quotes and malformed simple pipeline syntax
+    (empty stage, leading/trailing `|`) so `/bin/sh` owns errors and exit status.
 - **Acceptance:**
-  - Table-driven tests for every quoting/escape case, raw spans, multiple pipes,
-    `$1` in single quotes accepted, `$VAR`/glob/redirection/control ops → fallback,
-    malformed quotes → fallback.
+  - Table-driven tests for every quoting/escape case, raw spans, multiple pipes, POSIX
+    double-quote backslash rules, `$1` in single quotes accepted, `$VAR`/glob/redirection/
+    control ops/reserved words/comments/tilde/newline → fallback, malformed quotes and
+    empty-stage/trailing-pipe → fallback, empty/whitespace → `Empty`.
   - Complexity < 10; small state helper functions.
 - **Gate:** `just check` + lexer tests.
 
-### PJ-005 — Typed IR and optimization pass framework (3 SP)
+### PJ-005 — Typed IR, input-profile lowering, and pass framework (3 SP)
 
 - **Depends on:** PJ-001
 - **Owner:** orchestrator (systems-architect + engineering-manager review)
 - **Scope:**
   - Define `PipelineIr`, `Source`, `PlanItem::{Stage,OpaqueRun}`, `Stage`,
     `StageOp` variants (`FilterSpec`, `ProjectSpec`, `MapSpec`, `RangeSpec`,
-    `AggregateSpec`, `SortSpec`, `WindowSpec`), `Tier`,
-    `StageProperties { tier, materializing, chunk_safe }`.
+    `AggregateSpec`, `SortSpec`, `WindowSpec`), `Tier`, `StageProperties { tier,
+    materializing, chunk_safe, requires_nul_free_input, can_introduce_nul }`,
+    `InputProfile::{SingleRegular { size_bytes, nul_free }, Streamed, MultipleFiles}`.
+  - Implement pure `apply_input_profile(ir, &InputProfile) -> PipelineIr`: track
+    NUL-free proof from source (`nul_free` only for `SingleRegular`; empty file
+    vacuously NUL-free); convert a stage with `requires_nul_free_input` to `OpaqueRun`
+    preserving raw stage text when proof is false; opaque resets proof false; kept stages
+    preserve proof only when input proven and `can_introduce_nul` is false.
   - Implement `Pass` trait, `PassManager`, `DropIdentityCatPass` (remove bare `cat`
     identity), and `FuseStreamingPass` (group consecutive supported non-materializing
-    stages; `Sort` and opaque runs break groups; compute explain counts per design).
-  - Plan metadata for explain: stage name, op kind, tier, fusion group, barrier,
-    fallback boundary, counts. Explain fields live in IR without CLI formatting.
+    stages; each `Sort` is its own supported barrier group; opaque runs break groups;
+    supported group boundaries are optimization scopes, not fallback/process boundaries).
+  - Plan metadata for explain per design §2.5: original stage rows
+    (source/removed/supported/opaque), fusion group, barrier, fallback boundary, counts
+    for supported-vs-opaque boundaries, whole fallback shape. Explain fields live in IR
+    without CLI formatting.
 - **Acceptance:**
   - Unit tests for pass purity (input unchanged), ordering, identity removal in first
     and middle positions, group boundaries around `Sort`, mixed supported/opaque runs,
-    count formulas (all-fused, one opaque, whole fallback), and `chunk_safe` carried
-    through specs without name checks.
+    multi-stage opaque run counts, count formulas (all-fused, sort barrier keeps all
+    boundaries eliminated, one opaque, whole fallback has no counts), and class fields
+    carried through specs without command-name checks.
+  - `apply_input_profile` tests: NUL-free regular source keeps plain `grep`/`awk`;
+    binary/NUL or streamed/multiple-file source converts them to opaque preserving raw
+    text; `grep -a` unaffected; `tr` NUL translation and `jq -r` set
+    `can_introduce_nul` and cause downstream plain `grep`/`awk` fallback; already opaque
+    stage resets proof.
   - Rustdoc on public traits/IR definitions; no unwrap/expect.
-- **Gate:** `just check` + IR/pass tests.
+- **Gate:** `just check` + IR/profile/pass tests.
 
 ### PJ-006 — Command adapter registry (2 SP)
 
@@ -172,14 +194,18 @@
 - **Owner:** orchestrator
 - **Scope:**
   - `Operator` trait, `Emit`, `Record`, `Flow::{Continue,Stop}`, per-operator scratch
-    reuse; build chain from fused groups; push and finish propagation.
+    reuse; build chain from supported runs spanning streaming fusion groups and supported
+    barriers; push and finish propagation.
   - Stage status tracking; pipeline exit status = last stage status; early stop from
     upstream `Stop` still runs downstream `finish`; `finish` order fixes aggregates.
   - Broken-pipe / downstream stop handling; typed errors propagated with stage mapping.
+  - Supported stages in one maximal supported run, including boundaries around `Sort`,
+    execute in one process with no OS pipe.
 - **Acceptance:**
-  - Mock operators test chain ordering, finish order, `Stop` semantics, aggregate that
-    emits on finish, last-stage status overriding earlier failures (including grep 1 then
-    wc 0), empty input, and error propagation.
+  - Mock operators test chain ordering, finish order around a materializing barrier,
+    `Stop` semantics, aggregate that emits on finish, last-stage status overriding
+    earlier failures (including grep 1 then wc 0), empty input, and error propagation;
+    instrumented test shows no OS pipe across a `Sort` barrier.
   - No per-line heap allocation in engine loop.
 - **Gate:** `just check` + engine unit tests.
 
@@ -203,17 +229,27 @@
 - **Depends on:** PJ-006, PJ-008
 - **Owner:** orchestrator
 - **Scope:**
-  - Adapter for `grep [-Fv] PATTERN` and literal-safe bare pattern rule (no BRE
-    metacharacters, not starting with `-`); unsupported flags/patterns/file args →
+  - Adapter for `grep [-aFv] PATTERN` (any order/combined short flags from `-a`, `-F`,
+    `-v`; stdin), literal-safe bare pattern rule (no BRE special bytes and pattern not
+    starting with `-`), empty pattern allowed. Unsupported flags/patterns/file args →
     opaque.
-  - Operator uses `memchr`/`memmem` over raw line bytes; `-v` inversion; output adds
-    newline per reference; stage status 0/1; binary-safe.
+  - Operator uses `memchr`/`memmem` over raw line bytes; `-v` inversion, `-a` raw binary
+    mode, host-pinned newline output; stage status 0 if any line selected, else 1.
+  - Properties: `chunk_safe = true`, `requires_nul_free_input = true` only when `-a` is
+    absent, `can_introduce_nul = false`. Plain `grep` fuses only when
+    `apply_input_profile` proves NUL-free input; otherwise it lowers to opaque host
+    `grep` fallback preserving pipe topology.
 - **Acceptance:**
-  - Parity tests vs host grep: match/no match, `-v`, `-F`, combined flags, empty pattern,
-    empty input, binary/NUL, missing trailing newline, regex pattern triggers fallback
-    and still produces identical output.
-  - Exit status tests when grep is last vs when downstream is last.
-- **Gate:** `just check` + grep parity tests.
+  - Parity tests vs host grep under `LC_ALL=C`: match/no match, `-v`, `-F`, combined
+    flags (`-aF`, `-av`, `-vFa`), empty pattern, empty input, regex pattern triggers
+    fallback and matches host, missing trailing newline, exit status when grep is last vs
+    downstream is last.
+  - `grep -a` on binary/NUL input fuses (chunk-safe) and matches host `grep -a`.
+  - Plain `grep` on NUL-free regular file fuses; on NUL/binary file or streamed stdin
+    lowers to opaque host fallback and matches host stdout (including binary-file
+    messages) and status. Leading `cat FILE | grep` fallback receives a pipe, not a file
+    argument, and matches the host pipeline.
+- **Gate:** `just check` + grep parity/fallback tests.
 
 ### PJ-011 — `cut` field projector (2 SP)
 
@@ -224,12 +260,13 @@
     items `N`, `N-M`, comma-separated; reject multi-byte delimiters, `-s`, `-c`, file
     args, other flags → opaque.
   - Operator emits selected fields with delimiter; lines without delimiter pass through
-    unchanged; out-of-range fields per host reference; borrowed slices + scratch buffer;
-    preserve final-newline semantics.
+    unchanged; out-of-range fields and final-newline behavior per host reference; borrowed
+    slices + scratch buffer. Properties: `chunk_safe = true`,
+    `requires_nul_free_input = false`, `can_introduce_nul = false`.
 - **Acceptance:**
-  - Parity tests vs host cut: single field, list order/duplicates/ranges, missing
-    delimiter line, out-of-range field, empty input, no trailing newline, binary;
-    unsupported flags fall back.
+  - Parity tests vs host cut under `LC_ALL=C`: single field, list order/duplicates/ranges,
+    missing delimiter line, out-of-range field, empty input, no trailing newline, binary/
+    NUL; unsupported flags fall back.
 - **Gate:** `just check` + cut parity tests.
 
 ### PJ-012 — `awk` field projection (Tier 1) (2 SP)
@@ -238,16 +275,20 @@
 - **Owner:** orchestrator
 - **Scope:**
   - Adapter for exactly `awk '{print $N}'` and comma-separated field prints
-    (`{print $1, $3}`) with default whitespace splitting; no flags.
-  - Operator splits on runs of spaces/tabs, ignores leading/trailing whitespace, `$0`
-    and higher fields per rule (`$0` unsupported unless specified in tests), prints
-    fields separated by one space + newline; parity with host awk.
-  - Any other program, `-F`, variables, expressions → opaque.
+    (`{print $1, $3}`) with `N >= 1` and default whitespace splitting; no flags.
+  - Operator splits on runs of spaces/tabs, ignores leading/trailing whitespace, prints
+    fields separated by one space + newline; host-pinned missing-field behavior. `$0`,
+    `-F`, variables, expressions, other programs → opaque.
+  - Properties: `chunk_safe = true`, `requires_nul_free_input = true`,
+    `can_introduce_nul = false`. Without NUL-free proof, `apply_input_profile` converts
+    the stage to opaque host `awk` fallback (host awk truncates records at NUL).
 - **Acceptance:**
-  - Parity tests vs host awk: leading/multiple/trailing spaces, tabs, empty lines,
-    missing field, high field index, missing trailing newline, unsupported program
-    falls back.
-- **Gate:** `just check` + awk projection parity tests.
+  - Parity tests vs host awk on NUL-free regular input: leading/multiple/trailing
+    spaces, tabs, empty lines, missing field, high field index, missing trailing newline;
+    unsupported program/flags fallback and match host.
+  - NUL/binary file and streamed stdin lower to opaque host `awk` fallback and match
+    host stdout/status (including NUL behavior); property flags correct.
+- **Gate:** `just check` + awk projection parity/fallback tests.
 
 ### PJ-013 — `sort` operator (3 SP)
 
@@ -257,12 +298,17 @@
   - Adapter for `sort` with `-n`, `-r`, `-u` and combined short flags; files/keys/other
     flags → opaque.
   - Materializing operator: collect owned line bytes, sort with bytewise C-locale
-    compare by default, numeric compare for `-n`, reverse `-r`, dedupe `-u`; host
-    reference newline behavior; stage status 0; handles empty/one line/large lines.
+    compare by default, numeric compare for `-n`, reverse `-r`, dedupe `-u`; host-pinned
+    ordering, last-resort tie-break, and `-u` retention rules; host reference newline
+    behavior; stage status 0; handles empty/one line/large lines. Properties:
+    `chunk_safe = false`, `requires_nul_free_input = false`, `can_introduce_nul = false`.
+  - Preserve input indices with collected records so PJ-022 can apply the same duplicate
+    retention rule across parallel merge.
 - **Acceptance:**
-  - Parity tests vs host sort: lexical, `-r`, `-u`, `-n`, `-nr`, `-nu`, negative and
-    decimal numbers, leading whitespace, ties, duplicates, empty input, missing final
-    newline. Deterministic random numeric/string inputs compared with host reference.
+  - Parity tests vs host sort under `LC_ALL=C`: lexical, `-r`, `-u`, `-n`, `-nr`, `-nu`,
+    `-ru`, negative and decimal numbers, leading whitespace, ties, duplicates with
+    distinct bytes, empty input, missing final newline. Deterministic random numeric/
+    string inputs compared with host reference.
   - Unsupported flags fallback.
 - **Gate:** `just check` + sort parity tests including randomized cases.
 
@@ -272,14 +318,16 @@
 - **Owner:** orchestrator
 - **Scope:**
   - `uniq [-c]` adapter/operator: collapse only adjacent duplicates, flush final run at
-    `finish`, host-native `uniq -c` count layout, preserve final-newline semantics;
+    `finish`, host-native `uniq -c` count layout, host-pinned final-newline behavior;
     other flags/files → opaque.
   - `wc -l` adapter/operator: count `\n` bytes, emit host-native output layout at
     `finish`; other flags/files → opaque.
+  - Properties: both `chunk_safe = false`, `requires_nul_free_input = false`,
+    `can_introduce_nul = false`.
 - **Acceptance:**
   - Parity tests vs host uniq/wc on both platforms (width differences pinned by host
     reference): empty input, no trailing newline, all duplicates, no duplicates, `-c`,
-    adjacent vs non-adjacent duplicates, binary input.
+    adjacent vs non-adjacent duplicates, binary/NUL input.
 - **Gate:** `just check` + uniq/wc parity tests.
 
 ### PJ-015 — `head` limit operator (1 SP)
@@ -290,10 +338,13 @@
   - Adapter for `head`, `head -n N`, `head -nN` (non-negative integer, default 10);
     negative, `-c`, files, other flags → opaque.
   - Operator emits first N records, returns `Flow::Stop` upstream; preserves exact
-    record bytes/newline state; `head -n 0` emits nothing; stage status 0.
+    record bytes/newline state; `head -n 0` emits nothing and stops without reading all
+    input; stage status 0. Properties: `chunk_safe = false`,
+    `requires_nul_free_input = false`, `can_introduce_nul = false`.
 - **Acceptance:**
   - Parity tests vs host head: N=0, N>lines, N<lines, no trailing newline, empty input,
-    head before/after another stage, early stop does not print broken-pipe errors.
+    binary/NUL, head before/after another stage, early stop does not print broken-pipe
+    errors.
 - **Gate:** `just check` + head parity tests.
 
 ### PJ-016 — `tail` window operator (1 SP)
@@ -305,11 +356,12 @@
     stdin only; N=0, negative, `+N`, `-c`, files, other flags → opaque.
   - Operator keeps a bounded ring buffer of the last N owned records and emits them in
     original order at `finish` with exact bytes and final-newline state; stage status 0,
-    memory O(N × line length). Mark `chunk_safe = false`.
+    memory O(N × record bytes), independent of total record count. Properties:
+    `chunk_safe = false`, `requires_nul_free_input = false`, `can_introduce_nul = false`.
 - **Acceptance:**
   - Parity tests vs host tail: default 10, N=1, N<lines, N==lines, N>lines, empty
     input, no trailing newline, binary/CRLF; memory stays bounded for many more than N
-    input records; fallback for N=0, negative, `+N`, `-c`, files.
+    input records; fallback for N=0, non-positive, `+N`, `-c`, files.
 - **Gate:** `just check` + tail parity tests.
 
 ### PJ-017 — `tr` byte translator (2 SP)
@@ -318,18 +370,23 @@
 - **Owner:** orchestrator
 - **Scope:**
   - Adapter for `tr SET1 SET2`, `tr -d SET1`, `tr -s SET1` only. Sets contain literal
-    bytes, escapes (`\\`, `\n`, `\t`, `\r`, octal `\NNN`), and byte ranges (`a-z`);
-    POSIX classes, `-c`/`-C`/`-t`, combined `-ds`, other flags, and files → opaque.
+    bytes, escapes (`\\`, `\n`, `\t`, `\r`, octal `\NNN` including `\000`), and byte
+    ranges (`a-z`); POSIX classes, `-c`/`-C`/`-t`, combined `-ds`, other flags, and files
+    → opaque.
   - Byte-set parser returns typed results; any unsupported syntax lowers to opaque.
-    Translation honors host `tr` SET2 padding semantics; delete removes bytes; squeeze
-    collapses runs of SET1 bytes with state carried across line/read boundaries.
-    Preserve bytes/newline state. Mark translate/delete `chunk_safe = true` and
-    squeeze `chunk_safe = false`.
+    Translation honors host `tr` SET2 padding/length behavior; delete removes bytes;
+    squeeze collapses runs of SET1 bytes with state carried across line/read boundaries,
+    including binary/NUL. Output newline behavior host-pinned.
+  - Properties: translation and `-d` are `chunk_safe = true`; `-s` is
+    `chunk_safe = false`; `requires_nul_free_input = false`; `can_introduce_nul = true`
+    only for translation whose SET2 contains NUL (`-d` and `-s` are false).
 - **Acceptance:**
-  - Parity tests vs host tr: translation, `-d`, `-s`, short/long SET2, escapes/octals/
-    ranges, CRLF, NUL, binary, empty input, no trailing newline, squeeze across line
-    boundaries; unsupported classes/flags fallback; `tr -s` leading stage explains as
-    serial (no parallel prefix).
+  - Parity tests vs host tr under `LC_ALL=C`: translation, `-d`, `-s`, short/long SET2,
+    escapes/octals/ranges/`\000`, CRLF, NUL, binary, empty input, no trailing newline,
+    squeeze across line boundaries; unsupported classes/flags fallback; `tr -s` leading
+    stage explains serial (no parallel prefix).
+  - Property tests: NUL-producing translation makes downstream plain `grep`/`awk` lower
+    to fallback; `tr -d`/`-s` do not set `can_introduce_nul`; `tr -s` is not chunk-safe.
 - **Gate:** `just check` + tr parity tests.
 
 ### PJ-018 — `sed -n` line-range selector (2 SP)
@@ -342,11 +399,12 @@
     flags, files → opaque so host `sed` owns those semantics.
   - Operator counts records from 1 and emits records in the inclusive range with exact
     bytes/newline state; continues consuming after M while emitting nothing to preserve
-    upstream behavior; stage status 0. Mark `chunk_safe = false`.
+    upstream behavior; stage status 0. Properties: `chunk_safe = false`,
+    `requires_nul_free_input = false`, `can_introduce_nul = false`.
 - **Acceptance:**
-  - Parity tests vs host sed: single line, range, N==M, ranges out of bounds, empty
-    input, no trailing newline, binary/CRLF; N>M, substitution, `$`, `-e`, files
-    fallback and still match host behavior.
+  - Parity tests vs host sed under `LC_ALL=C`: single line, range, N==M, ranges out of
+    bounds, empty input, no trailing newline, binary/CRLF; N>M, substitution, `$`, `-e`,
+    files fallback and still match host behavior.
 - **Gate:** `just check` + sed parity tests.
 
 ### PJ-019 — `jq -r` simple path projection (3 SP)
@@ -355,79 +413,115 @@
 - **Owner:** orchestrator
 - **Scope:**
   - Adapter for `jq -r '.a'`/`'.a.b'` simple ASCII identifier path only; any other
-    flag/filter → opaque. Mark `chunk_safe = true`.
-  - JSONL input: use `simd-json` (with `serde_json`-compatible formatting path as
-    needed) to select path value and print matching `jq` 1.7.1 `-r` output for strings,
-    numbers, booleans, null, arrays, and objects. Preserve number literal formatting
-    where jq 1.7.1 does. Missing path prints `null` raw; missing final newline and empty
-    input follow jq.
-  - Malformed JSONL: match jq 1.7.1 exit status and stdout behavior per tests; stderr
-    message is diagnostic only.
+    flag/filter → opaque. Properties: `chunk_safe = false`,
+    `requires_nul_free_input = false`, `can_introduce_nul = true` (raw strings can emit
+    `\u0000`), Tier 1.
+  - Serial stream parser using `simd-json`: accept one or more JSON values separated by
+    JSON whitespace, covering JSONL, concatenated values, and pretty-printed multi-line
+    values; buffer only what is needed for the current value. Preserve object key order
+    and number lexemes needed for exact `jq` 1.7.1 formatting.
+  - Operator selects the path value and prints exactly `jq` 1.7.1 `-r` output: raw
+    decoded strings (escapes, Unicode, `\n`/`\t`/`\u0000`), `null` for missing paths,
+    scalars, pretty-printed objects/arrays with two-space indent and key order, jq
+    numeric formatting (e.g., `1.00`, exponents, negatives, large decimals), and one
+    trailing newline per value where jq emits it. Implement the serializer in
+    `pipejoin-ops`; do not use generic debug/f64 printing.
+  - For non-object/scalar traversal or parse error, emit outputs for prior values and
+    valid partial output before the error, match `jq` 1.7.1 exit status and stdout;
+    stderr diagnostic is not byte-pinned.
 - **Acceptance:**
-  - Parity tests vs jq 1.7.1: scalars, nested object, array, empty line/input, missing
-    key, invalid JSON exit/status, Unicode strings, escaped characters, numbers
-    (`1.00`, exponents, negative), no trailing newline. Unsupported filter/flags fall
-    back.
-- **Gate:** `just check` + jq parity tests.
+  - Parity tests vs `jq` 1.7.1 under `LC_ALL=C`: JSONL, concatenated values, pretty-
+    printed multi-line values, empty/whitespace input, scalars, missing key → `null`,
+    arrays, nested objects (pretty layout, key order, numbers `1.00`, `1e3`, `1e-3`,
+    negative, large integers/decimals), Unicode/escapes, raw NUL string `\u0000`,
+    trailing-newline state.
+  - Error tests: malformed JSON at first/middle/last value and non-object path error
+    emit prior/partial stdout with host jq status; stderr non-pinned. Unsupported
+    filter/flags fallback.
+  - Property/pipeline tests: `jq -r` stays serial with `Parallel: serial`; output
+    containing NUL makes downstream plain `grep`/`awk` lower to host fallback and match
+    host pipeline.
+- **Gate:** `just check` + jq streams/formatting/fallback parity tests.
 
 ### PJ-020 — `--explain` renderer (2 SP)
 
 - **Depends on:** PJ-005, PJ-006
 - **Owner:** orchestrator (product-designer review)
 - **Scope:**
-  - Format grouped plan from IR metadata: pipeline line, stage rows (index, raw command,
-    op kind, tier, fused/barrier/fallback note), summary counts per design. Basic
-    renderer; PJ-021 adds the parallel plan line.
-  - `--explain` does not execute, does not write JIT cache; exit 0 on valid plan;
-    usage/parse fallback still reports `Whole-pipeline fallback`.
+  - Format grouped plan from IR metadata: pipeline line, original stage rows (index,
+    raw command, op kind, tier, source/removed/supported/opaque, fusion group, barrier/
+    fallback note), summary counts per design §2.5. Basic renderer; PJ-021 adds the
+    parallel plan line.
+  - Whole-pipeline fallback output: original pipeline and `Whole-pipeline fallback`,
+    with no stage/fusion counts; PJ-021 adds the `Parallel: serial (reason=fallback
+    present)` line.
+  - `--explain` does not execute, write pipeline stdout, or touch the JIT cache; exit 0
+    on valid plan.
   - Renderer in CLI, no formatting in IR. Human-readable and stable for snapshot tests.
 - **Acceptance:**
-  - Snapshot/assert tests for all-fused pipeline, mixed fallback, whole fallback, Tier 2
-    awk sum, identity cat removed; count formulas verified; no side effects.
-- **Gate:** `just check` + explain snapshot tests.
+  - Snapshot/assert tests for all-fused pipeline, supported pipeline with `Sort` barrier
+    (no fallback boundaries; all supported-supported boundaries eliminated), mixed
+    fallback with a multi-stage opaque run (counts formula verified), whole fallback
+    (no counts), Tier 2 awk sum, identity cat removed and leading cat source rows; no
+    side effects.
+- **Gate:** `just check` + explain snapshot/count tests.
 
 ### PJ-021 — Data-parallel fused chunk executor (3 SP)
 
 - **Depends on:** PJ-003, PJ-007, PJ-008, PJ-010, PJ-011, PJ-012, PJ-017, PJ-019, PJ-020
 - **Owner:** orchestrator (systems-architect review)
 - **Scope:**
-  - `pipejoin-ir`: `InputProfile`, `ParallelPlan`, `ParallelThresholds`, and pure
-    `plan_parallelism`. Eligibility: fully supported pipeline (no opaque runs), jobs > 1,
-    single regular input at or above `PARALLEL_PREFIX_MIN_BYTES` (8 MiB default).
-    Parallel prefix = leading stages with `chunk_safe = true`. Eligible sort stages are
-    listed for PJ-022 with `PARALLEL_SORT_MIN_BYTES` (8 MiB default) on collected bytes.
-    Serial reasons are explicit: small input, streamed input, multiple files, fallback
-    present, jobs=1, or no chunk-safe leading stage. Unknown/missing input metadata
-    resolves to Streamed (serial). Chunk count is capped by available newline breaks;
-    fewer than two chunks runs serial. Thresholds are parameters; defaults are named
-    constants.
-  - `pipejoin-runtime`: probe input metadata into `InputProfile`; split mmap at newline
-    boundaries into `workers × 4` round-robin chunks without splitting a record; each
-    worker builds its own operator chain from immutable specs with private scratch
-    buffers; bounded per-worker `sync_channel` (2 batches of 256 KiB named constants);
-    ordered collector drains chunk indices in order and feeds remaining serial stages
-    with backpressure; stop flag on downstream `Flow::Stop` (head), join workers, no
-    broken-pipe diagnostics; aggregate per-stage status evidence (grep any-match 0/1;
-    only last stage controls pipeline exit); on `jq` parse error, stop chunk at first
-    error and emit earlier chunks + valid prefix only; typed worker/channel errors;
-    thread-spawn failure before output falls back to serial. No new dependencies.
-  - CLI/explain: compute `ParallelPlan` from metadata probe and print
-    `Parallel: enabled (jobs=..., threshold=..., prefix=..., parallel sort=...)` or
-    `Parallel: serial (reason=...)`. `--explain` does not spawn workers or touch cache.
-    Update explain snapshots for the parallel line.
+  - `pipejoin-ir`: consume `InputProfile` from PJ-005; add `ParallelPlan`,
+    `ParallelThresholds`, `SerialReason`, and pure `plan_parallelism`. Base eligibility:
+    fully supported final IR, effective jobs > 1, `SingleRegular` input with
+    `nul_free = true` and size >= `PARALLEL_PREFIX_MIN_BYTES` (8 MiB default). Serial
+    reason precedence: fallback present, jobs=1, multiple files, streamed input, small
+    input, binary input, no chunk-safe leading stage or sort stage. Prefix = longest
+    leading run of stages with `chunk_safe = true` (may be empty). Every `Sort` stage is
+    listed as parallel-sort eligible with `PARALLEL_SORT_MIN_BYTES` (8 MiB default) on
+    collected bytes, independent of the prefix (empty prefix + sort is enabled with
+    `prefix=none`). Thresholds are parameters; defaults are named constants. Chunk count
+    is capped by available newline breaks; fewer than two chunks runs serial.
+  - `pipejoin-runtime`: probe `InputProfile` (fstat/path metadata; read-only mmap NUL
+    scan via `memchr` when a stage has `requires_nul_free_input` or `SingleRegular` size
+    >= threshold; zero-length file vacuously NUL-free without mmap; missing/unreadable
+    metadata → Streamed). Split mmap at newline boundaries into `workers × 4` round-robin
+    chunks without splitting a record; each worker builds its own operator chain from
+    immutable specs with private scratch buffers; bounded per-worker `sync_channel` (2
+    batches of 256 KiB named constants); ordered collector drains chunk indices in input
+    order and feeds remaining serial stages (including `jq`, `sort`, `uniq`, `head`)
+    with backpressure. Stop flag on downstream `Flow::Stop` (head) or downstream serial
+    error: record stage result, drop all worker channels, join workers, no broken-pipe
+    diagnostics. Aggregate per-stage status evidence (grep any-match 0/1; only last stage
+    controls pipeline exit). A serial downstream `jq` error after a parallel prefix keeps
+    serial stdout/status because records arrive in order. Typed worker/channel errors;
+    thread-spawn failure before output joins spawned workers and falls back to serial.
+    No new dependencies.
+  - CLI/explain: compute `ParallelPlan` from profile probe and print
+    `Parallel: enabled (jobs=..., prefix=stages A-B|none, parallel_sort=stages ...|none,
+    thresholds=...)` or `Parallel: serial (reason=...)` using exact reason precedence.
+    `--explain` does not spawn workers or touch cache. Update explain snapshots for the
+    parallel line.
 - **Acceptance:**
-  - Planner unit tests: pure input/output, every serial reason, jobs=1, prefix range per
-    operator, parallel sort eligibility, parameterized thresholds.
+  - Planner unit tests: pure input/output, every serial reason in precedence order,
+    jobs=1, binary vs streamed vs multiple-file vs small profile, prefix range per
+    operator (`grep` uniform/`-a`, `cut`, `awk` print, `tr` translate/`-d`; `jq`,
+    `tr -s`, sort, aggregates, windows not chunk-safe), empty prefix with sort stage is
+    enabled (`prefix=none`), empty prefix with no sort is serial, parameterized
+    thresholds.
   - Runtime tests with small threshold parameters: chunk boundary at/around newlines,
     record longer than chunk, serial vs parallel identity for every chunk-safe operator
     and combined prefixes; bounded channel backpressure; early `head` stop cancels
-    workers silently; grep no-match status aggregated; `jq` malformed JSON at first,
-    middle, and last chunk yields serial stdout/status; typed error propagation;
-    injected spawn failure falls back to serial with identical output; per-worker
-    scratch isolation.
-  - CLI integration: generated ≥8 MiB temp input run with `--jobs 4`, default, and
-    `--jobs 1` gives identical stdout/status and matches host reference; `--jobs 1`
-    explains serial; `--explain` enabled/serial snapshots and no side effects.
+    workers silently; downstream serial `jq` with malformed JSON in records after a
+    parallel prefix yields serial stdout/status; grep no-match status aggregated; typed
+    error propagation; injected spawn failure falls back to serial with identical output;
+    per-worker scratch isolation.
+  - CLI integration: generated ≥8 MiB NUL-free temp input run with `--jobs 4`, default,
+    and `--jobs 1` gives identical stdout/status and matches host reference; binary/NUL
+    input and streamed stdin show `serial (reason=binary input/streamed input)` and
+    plain `grep`/`awk` fallback matches host; `--jobs 1` explains serial;
+    `--explain` enabled (including `prefix=none` sort) / serial snapshots and no side
+    effects.
 - **Gate:** `just check` + parallel executor tests.
 
 ### PJ-022 — Parallel sort merge (3 SP)
@@ -435,22 +529,27 @@
 - **Depends on:** PJ-013, PJ-021
 - **Owner:** orchestrator
 - **Scope:**
-  - When sort is eligible in a fully supported pipeline, jobs > 1, and collected record
-    bytes reach `PARALLEL_SORT_MIN_BYTES` (8 MiB default), split the collected index
-    range into `workers × 4` ranges, sort ranges in parallel scoped threads with the
-    exact shared serial comparator (bytewise C locale, `-n`, `-r`, host-pinned
-    last-resort tie rules), then k-way merge in order with the same comparator.
-  - `-u` removes records equal under the exact duplicate rule during merge; preserve
-    host newline and final-newline behavior. Below threshold or jobs=1 uses the
-    existing serial sort unchanged. No new dependencies.
+  - When a `Sort` stage is parallel-eligible in a fully supported pipeline, jobs > 1,
+    and its collected record bytes reach `PARALLEL_SORT_MIN_BYTES` (8 MiB default), split
+    the collected records into `workers × 4` index ranges and sort ranges in parallel
+    scoped threads with the exact shared serial comparator (bytewise C locale, `-n`,
+    `-r`, host-pinned last-resort tie rules), carrying input indices, then k-way merge
+    in order with the same comparator. Applies whether or not there is a parallel prefix,
+    including first-stage `sort` with `prefix=none`.
+  - `-u` applies the exact serial duplicate/retention rule during merge (using carried
+    input indices where the rule needs them), so ties with distinct bytes match serial
+    and host. Preserve host newline and final-newline behavior. Below threshold or
+    jobs=1 uses the existing serial sort unchanged. No new dependencies.
 - **Acceptance:**
   - Differential parity vs host sort and `--jobs 1`: lexical, `-n`, `-nr`, `-r`, `-u`,
-    `-nu`, negative/decimal/leading-whitespace keys, ties, duplicates, no trailing
-    newline, empty and one-record inputs. Randomized seeded fixtures at small test
-    thresholds and ≥8 MiB exercise the parallel path and match byte-for-byte.
+    `-nu`, `-ru`, negative/decimal/leading-whitespace keys, ties, duplicates with
+    distinct bytes, no trailing newline, empty and one-record inputs. Randomized seeded
+    fixtures at small test thresholds and ≥8 MiB exercise the parallel path and match
+    byte-for-byte.
+  - First-stage `sort` pipeline at/above threshold uses the parallel path with empty
+    prefix; explain lists eligible sort stages and threshold with `prefix=none`.
   - Instrumented tests prove below-threshold/jobs=1 take serial path and parallel path
-    is taken above threshold; status 0; explain lists eligible sort stages and
-    threshold.
+    is taken above threshold; status 0.
 - **Gate:** `just check` + parallel sort parity tests.
 
 ---
@@ -462,21 +561,30 @@
 - **Depends on:** PJ-004, PJ-006, PJ-008, PJ-020
 - **Owner:** orchestrator (systems-architect review)
 - **Scope:**
-  - Partition planned pipeline into supported fused groups and contiguous opaque runs.
+  - Partition planned pipeline into maximal contiguous supported runs and contiguous
+    opaque runs. Supported runs execute in-process, connecting fusion groups/barriers
+    in memory with no OS pipe; only opaque boundaries create OS pipes.
   - Spawn `/bin/sh -c <raw run>` for opaque runs with piped stdin/stdout and inherited
-    stderr; run supported groups in threads; connect with OS pipes; close unused ends.
+    stderr; run supported/opaque neighbors in threads where needed to avoid deadlock;
+    close unused pipe ends. Never rewrite a piped stage into a file-operand command; for
+    example leading `cat FILE | grep` with plain-grep fallback streams FILE through an
+    OS pipe to the host `grep` child.
   - Wait/reap children; last stage status rules; cleanup on early stop/`head`/error
     (drop read ends, wait, kill on timeout); suppress broken-pipe diagnostics.
-  - Whole-pipeline fallback: run `/bin/sh -c <raw pipeline>` inherited stdio and return
-    its exit status.
+  - Whole-pipeline fallback: run `/bin/sh -c <raw pipeline>` with inherited stdio and
+    return its exit status.
 - **Acceptance:**
   - Integration tests with real commands (`printf`, `seq`, `tr`, unsupported `sort -k`,
     unknown command, chained multiple opaque runs, opaque at start/middle/end), exit
-    codes, SIGPIPE/early head stop, timeout guard (no deadlock), no zombie children.
+    codes, SIGPIPE/early head stop, timeout guard (no deadlock), no zombie children,
+    and no OS pipe between supported groups across a `Sort` barrier.
+  - Binary/NUL file through `cat FILE | grep PATTERN` with plain-grep fallback matches
+    the host pipeline stdout (including binary-file message) and status, proving pipe
+    topology is preserved.
   - Fallback pipelines are ineligible for parallel execution: large-input test shows
-    no parallel line/workers and matches serial host reference.
-  - Whole fallback tests for `&&`, redirection, `$(...)`, malformed quote; output and
-    exit status match direct `sh -c`.
+    serial reason `fallback present`, no workers, and matches host reference.
+  - Whole fallback tests for `&&`, redirection, `$(...)`, malformed quote/syntax; output
+    and exit status match direct `sh -c`.
 - **Gate:** `just check` + fallback integration tests.
 
 ### PJ-024 — Cranelift numeric kernel compiler (3 SP)
@@ -484,16 +592,21 @@
 - **Depends on:** PJ-001
 - **Owner:** orchestrator (systems-architect review)
 - **Scope:**
-  - `pipejoin-jit`: compile a pure batch sum kernel
-    `extern "C" fn(*const f64, usize) -> f64` using Cranelift (`cranelift`,
-    `cranelift-jit`, `cranelift-module`); host target setup; declare/call typed fn
-    pointer safely with documented safety boundary.
+  - `pipejoin-jit`: compile a pure running-sum kernel
+    `extern "C" fn(acc: f64, values: *const f64, len: usize) -> f64` using Cranelift
+    (`cranelift`, `cranelift-jit`, `cranelift-module`); host target setup; declare/call
+    typed fn pointer safely with documented safety boundary. Kernel adds each value to
+    `acc` sequentially in slice order without reassociation/vector reduction; empty
+    slice returns `acc` unchanged.
   - Typed `JitError` for init/compile/finalize/execute-precondition failures; no panics;
     if target unsupported, return error so runtime can fall back to OS pipes.
   - In-memory compilation and execution only; no disk cache yet.
 - **Acceptance:**
-  - Unit tests compile and execute sum for empty slice, single value, mixed positives/
-    negatives, large slice; repeated calls reuse module; result matches Rust sum.
+  - Unit tests compile and execute sum for empty slice (returns passed acc), single
+    value, mixed positives/negatives, large slice; multi-batch calls carrying the
+    returned accumulator match strict left-to-right sum on order-sensitive values
+    (where independent batch sums would differ, e.g., `[1.0, 1e16, 1.0, -1e16]` with a
+    batch split after the first value); repeated calls reuse module.
   - `cargo clippy` clean; documented `unsafe` call boundary.
 - **Gate:** `just check` + JIT unit tests.
 
@@ -523,20 +636,27 @@
 - **Scope:**
   - Adapter recognizes exact `awk '{VAR += $N} END {print VAR}'` (identifier VAR,
     N >= 1, whitespace tolerant, no flags); other awk programs (including Tier 1 print
-    forms) go to existing adapters or opaque.
+    forms) go to existing adapters or opaque. Properties: Tier 2, `chunk_safe = false`,
+    `requires_nul_free_input = true`, `can_introduce_nul = false`; without NUL-free
+    proof (`apply_input_profile`) the stage lowers to opaque host `awk` fallback.
   - Runtime splits default whitespace fields, parses POSIX awk numeric prefix
-    (non-numeric/missing → 0), batches f64 values in reusable buffer, calls JIT sum,
-    formats via host C `%.6g`/awk OFMT path; emits result + newline at finish.
+    (non-numeric/missing → 0), batches f64 values in a reusable buffer, calls JIT sum
+    with a running accumulator (`0.0` initial; pass returned value into next batch so
+    addition order equals serial left-to-right), formats via host C `%.6g`/awk OFMT path
+    in C locale; emits result + newline at finish.
   - Explain marks `Tier 2 (Cranelift)` and serial plan (`chunk_safe = false`, no chunked
     prefix if it is first) because floating-point reduction order affects byte parity.
     If JIT compile/cache/init fails, stage becomes opaque and runs host awk through
     hybrid fallback without failing the pipeline.
 - **Acceptance:**
-  - Differential parity vs host awk: integers, decimals, negatives, zero, empty input,
-    non-numeric fields, missing fields, multiple spaces/tabs, missing trailing newline;
-    matches output bytes and exit status.
-  - Fallback test: force JIT failure (test hook) and verify same output via host awk.
-  - `--explain` shows Tier 2 and serial plan; default execution uses cache on second run.
+  - Differential parity vs host awk on NUL-free regular inputs: integers, decimals,
+    negatives, zero, empty input, non-numeric fields, missing fields, multiple spaces/
+    tabs, missing trailing newline, and large/order-sensitive value streams across batch
+    boundaries; matches output bytes and exit status.
+  - NUL/binary and streamed inputs lower to host awk fallback and match host stdout/
+    status (including host NUL truncation behavior).
+  - Forced JIT failure test hook verifies same output/status via host awk; `--explain`
+    shows Tier 2 and serial plan; default execution uses cache on second run.
 - **Gate:** `just check` + awk sum parity/fallback tests.
 
 ---
@@ -549,31 +669,37 @@
 - **Owner:** qa-engineer / orchestrator
 - **Scope:**
   - `just parity` runs a deterministic differential suite (public, reproducible) using
-    a seeded PRNG: generate random inputs (text, binary, no newline, CRLF, JSONL including
-    invalid, numeric sort fields, tail/tr/sed edge inputs) and random supported pipelines
-    covering every operator including `tail`, `tr`, `sed -n`, and chunk-safe prefixes;
-    run `pj` and the equivalent host shell pipeline with `LC_ALL=C`; compare stdout
-    bytes + exit status.
+    a seeded PRNG: generate random inputs (text, binary/NUL, no newline, CRLF, JSON
+    value streams including JSONL/concatenated/pretty-printed/malformed, numeric sort
+    fields, tail/tr/sed edge inputs) and random supported pipelines covering every
+    operator including `tail`, `tr`, `sed -n`, `jq -r`, profile-lowered fallbacks, and
+    chunk-safe prefixes; run `pj` and the equivalent host shell pipeline with
+    `LC_ALL=C`; compare stdout bytes + exit status.
   - For fully supported pipelines run the jobs matrix `--jobs 1`, default, and
     `--jobs 4`; all runs must match each other and the host reference. Include at least
     one deterministic fixture at or above the 8 MiB threshold for each chunk-safe prefix
-    family (`grep`, `cut`, `awk` print, `jq -r`, `tr` translate/`-d`) and for parallel
-    sort. Unit/integration tests keep small-threshold coverage.
-  - Include fused, partial fallback, whole fallback, Tier 2 sum, edge fixtures, and
-    `--explain` smoke checks with `Parallel: enabled` and each `Parallel: serial`
-    reason. Print seed/pipeline/input/escaped diff on failure. Configurable case count
-    via env; default modest for `just verify`, larger for `just parity-full`.
+    family (`grep` plain and `-a`, `cut`, `awk` print, `tr` translate/`-d`) and for
+    parallel sort (including first-stage sort with `prefix=none`). Include serial `jq`
+    stream and `grep | jq` ordered-prefix pipelines under the jobs matrix. Unit/
+    integration tests keep small-threshold coverage.
+  - Include fused, plain-grep/awk binary and streamed fallback, partial fallback, whole
+    fallback, Tier 2 sum (including order-sensitive multi-batch values), edge fixtures,
+    and `--explain` smoke checks for `Parallel: enabled` (with prefix, `prefix=none` +
+    sort) and each `Parallel: serial` reason in precedence order plus count snapshots.
+    Print seed/pipeline/input/escaped diff on failure. Configurable case count via env;
+    default modest for `just verify`, larger for `just parity-full`.
   - Add `just verify` (check + parity smoke + build); update CI to run parity smoke and
     install/pin jq 1.7.1.
 - **Acceptance:**
   - `just verify` passes locally and in CI on macOS + Linux; deliberate operator bug
     fails the suite; harness is documented in README/design; no network dependency;
-    repeated runs give identical results and the jobs matrix is covered.
+    repeated runs give identical results and the jobs matrix is covered, including
+    binary/streamed fallback and serial `jq` pipelines.
 - **Gate:** `just verify` + suite deterministic across repeated runs.
 
 ### PJ-028 — Benchmarks, fixture generator, and demo command (2 SP)
 
-- **Depends on:** PJ-010, PJ-012, PJ-014, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026
+- **Depends on:** PJ-010, PJ-012, PJ-013, PJ-014, PJ-015, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026
 - **Owner:** orchestrator / qa-engineer
 - **Scope:**
   - `scripts/bench.sh` (or Rust helper) generates deterministic `access.log` and
@@ -581,17 +707,19 @@
     pipelines via `pj` (default jobs and `--jobs 1`) and `/bin/sh -c` with `LC_ALL=C`,
     verifies all stdout outputs are identical, measures median wall time, and prints
     hardware/OS, core count, effective jobs, run count, ms, shell speedup, and parallel
-    scaling (serial ms / parallel ms).
+    scaling (serial ms / parallel ms). Timings include input-profile probing/NUL scan.
   - `just bench` builds release then runs it; `just demo` prints `--explain` (including
     the `Parallel` line), runs the demo pipeline, and prints measured speedups. Include
     a 1 MiB cold-start check (below parallel threshold, so it measures serial startup).
+    Report the JSONL pipeline as a serial fused speedup because serial `jq -r` leads it;
+    do not report parallel scaling for it.
 - **Acceptance:**
   - Output parity assertion hard-fails if shell, serial `pj`, and default-jobs `pj`
     differ.
   - Benchmark script runs from clean clone with only Rust + just + standard shell
     tools; no `hyperfine` dependency.
   - Measured numbers recorded for README draft, including serial and parallel runs;
-    no hardcoded performance or scaling claims.
+    no hardcoded performance or scaling claims; JSONL reported without parallel scaling.
 - **Gate:** `just check` + `just bench` run verified on local macOS; CI smoke for script
   fixture/parity (short mode).
 
@@ -603,10 +731,13 @@
   - README: one-sentence pitch, 60-second demo with copy-paste commands and real
     `--explain` output (including `Parallel` line), install via release script,
     supported command/flags table (including `tail`, `tr`, `sed -n`), fallback
-    contract, parity target and platform formatting note, `--jobs` and parallel
-    eligibility/threshold/serial-fallback rules, agent/subagent workflow examples,
-    actual benchmark table with serial vs parallel scaling and reproduction commands,
-    architecture link, contributing pointer, honest limitations/roadmap, license.
+    contract (including plain `grep`/`awk` NUL-free proof and host fallback), parity
+    target and platform formatting note (C locale), `--jobs` and parallel eligibility
+    (fully supported + single regular NUL-free input ≥ 8 MiB)/threshold/serial reasons,
+    serial `jq` streams, in-memory sort, running-accumulator `awk` sum, agent/subagent
+    workflow examples, actual benchmark table with serial vs parallel scaling and
+    reproduction commands (JSONL marked serial), architecture link, contributing
+    pointer, honest limitations/roadmap, license.
   - `scripts/install.sh`: detect OS/arch, download matching GitHub Release tarball +
     checksum, verify SHA-256, install `pj` to `${PJ_INSTALL_DIR:-$HOME/.local/bin}`,
     print PATH guidance; test with a local fake release layout.
@@ -648,10 +779,11 @@
   - `docs/launch/v0.1.0-hn.md`: title, URL, first comment draft, demo commands
     (including `--explain` and `--jobs`), benchmark table with serial/parallel numbers,
     FAQ/limitations (C locale, in-memory and parallel sort, parallel eligibility:
-    fully supported pipeline + single large regular input ≥ 8 MiB, serial fallback for
-    small/streamed/fallback inputs, `awk` sum stays serial, unsupported flags fall
-    back, Tier 2 scope, agent command table, repo just went public), and a final
-    checklist.
+    fully supported pipeline + single regular NUL-free input ≥ 8 MiB, serial fallback
+    for small/streamed/binary/multiple-file/fallback inputs, plain `grep`/`awk` host
+    fallback without NUL-free proof, serial `jq` streams, `awk` sum stays serial with
+    running accumulator, unsupported flags fall back, Tier 2 scope, agent command
+    table, repo just went public), and a final checklist.
   - **Public visibility switch and Homebrew tap creation require explicit user
     confirmation before execution.**
 - **Acceptance:**
