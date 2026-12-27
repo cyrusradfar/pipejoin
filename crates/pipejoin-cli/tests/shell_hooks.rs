@@ -663,7 +663,11 @@ impl PtySession {
                 if libc::setsid() == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if libc::ioctl(0, libc::TIOCSCTTY.into(), 0) == -1 {
+                #[cfg(target_os = "macos")]
+                let request: libc::c_ulong = libc::TIOCSCTTY.into();
+                #[cfg(not(target_os = "macos"))]
+                let request: libc::c_ulong = libc::TIOCSCTTY;
+                if libc::ioctl(0, request, 0) == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
