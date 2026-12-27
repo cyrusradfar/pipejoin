@@ -179,4 +179,73 @@ mod tests {
         let (_, status) = run_candidate("grep -v zzz", b"abc\n").expect("supported");
         assert_eq!(status, 0);
     }
+    #[test]
+    fn cut_single_field_and_lists() {
+        for (pipe, input) in [
+            ("cut -d: -f1", b"a:b:c\n1:2:3\n".as_slice()),
+            ("cut -d: -f2", b"a:b:c\n1:2:3\n"),
+            ("cut -d: -f2,1", b"a:b:c\n"),
+            ("cut -d: -f1,1", b"a:b:c\n"),
+            ("cut -d: -f1-2,2-3", b"a:b:c:d\n"),
+            ("cut -d: -f3,1-2", b"a:b:c:d\n"),
+            ("cut -d: -f2-1", b"a:b:c\n"),
+            ("cut -d: -f2-2,1", b"a:b:c\n"),
+            ("cut -f2", b"a\tb\tc\n"),
+            ("cut -d: -f1,3", b"a:b\na:b:c\n"),
+            ("cut -d: -f4", b"a:b\n"),
+            ("cut -d: -f1,3", b"a:b:\n"),
+        ] {
+            assert_parity(pipe, input);
+        }
+    }
+
+    #[test]
+    fn cut_edge_cases_match_host() {
+        for (pipe, input) in [
+            ("cut -d: -f1", b"".as_slice()),
+            ("cut -d: -f1", b"abc\n"),
+            ("cut -d: -f1", b"abc"),
+            ("cut -d: -f2-1", b"abc\n"),
+            ("cut -d: -f2-1", b"abc"),
+            ("cut -d: -f1,2", b"a:b"),
+            ("cut -d: -f2", b"a\0b:c\n"),
+            ("cut -d: -f2", b"a:b\r\n"),
+            ("cut -d: -f1", b":\n"),
+            ("cut -d: -f1", b"\n"),
+            ("cut -d: -f2", b"a::b\n"),
+            ("cut -d: -f1", b"a:b"),
+            ("cut -d' ' -f2", b"a b c\n"),
+            ("cut -f 2,1 -d:", b"a:b:c\n"),
+        ] {
+            assert_parity(pipe, input);
+        }
+    }
+
+    #[test]
+    fn cut_unsupported_flags_fall_back() {
+        for pipe in [
+            "cut -s -d: -f1",
+            "cut -c1",
+            "cut -d:: -f1",
+            "cut -d: -f0",
+            "cut -d: -f1-",
+            "cut -d: -f1,",
+            "cut -d: -f2-",
+            "cut -f1 file",
+            "cut -d: -f1 -d,",
+            "cut -d: -f1 -f2",
+            "cut -d: -sf1",
+            "cut -d: -f1,2-3-4",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a:b\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        assert_eq!(
+            planned_pipeline("cut -d: -f2,1-3", b"a:b\n").rows[0].status,
+            RowStatus::Supported
+        );
+    }
 }

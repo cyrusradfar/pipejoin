@@ -3,6 +3,7 @@
 mod adapter;
 mod build;
 mod cat;
+mod cut;
 mod grep;
 mod operator;
 mod operator_build;
