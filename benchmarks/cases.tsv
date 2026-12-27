@@ -1,0 +1,2 @@
+id	segment	corpus	provenance	pipeline	case_class	sizes	jit_cache_modes	env	notes
+smoke-log-count	search_extraction	generated-log	PJ-102 minimal happy-path smoke fixture	cat {file} | grep -F 'ERROR' | wc -l	headline	xs	none		minimal smoke happy path; replaced by full self-test suite in PJ-103

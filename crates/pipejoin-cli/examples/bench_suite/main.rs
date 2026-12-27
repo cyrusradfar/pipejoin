@@ -7,22 +7,121 @@
 #[path = "../../../../benchmarks/common.rs"]
 mod common;
 
+mod constants;
+mod model;
+mod plan;
+mod runner;
+mod timing;
+mod tsv;
+mod validate;
+
+use std::env;
 use std::path::{Path, PathBuf};
 
+use runner::SuiteConfig;
+
+fn usage() -> &'static str {
+    "usage: bench_suite <selftest|hash|verify-sha256|smoke|run> [flags]"
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match args.first().map(String::as_str) {
-        Some("selftest") => run_selftest(),
-        _ => Err("usage: bench_suite selftest".to_owned()),
-    };
-    if let Err(error) = result {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let Err(error) = dispatch(&args) {
         eprintln!("bench_suite: {error}");
-        std::process::exit(2);
+        std::process::exit(1);
     }
 }
 
+fn dispatch(args: &[String]) -> Result<(), String> {
+    let Some((command, rest)) = args.split_first() else {
+        return Err(usage().to_owned());
+    };
+    match command.as_str() {
+        "selftest" => run_selftest(),
+        "hash" => hash_command(rest),
+        "verify-sha256" => verify_command(rest),
+        "smoke" => runner::run_suite(&parse_suite_config(rest, true)?),
+        "run" => runner::run_suite(&parse_suite_config(rest, false)?),
+        other => Err(format!("unknown subcommand {other:?}; {}", usage())),
+    }
+}
+
+fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn parse_u32_flag(value: &str, flag: &str) -> Result<u32, String> {
+    value
+        .parse::<u32>()
+        .map_err(|error| format!("invalid value for {flag}: {value:?} ({error})"))
+}
+
+fn parse_suite_config(args: &[String], smoke: bool) -> Result<SuiteConfig, String> {
+    let mut root = env::current_dir().map_err(|error| format!("cwd: {error}"))?;
+    let mut pj: Option<PathBuf> = None;
+    let mut out_dir = None;
+    let mut segment = None;
+    let mut case_filter = None;
+    let mut runs = None;
+    let mut warmup = None;
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        match flag {
+            "--root" => root = PathBuf::from(next_value(args, &mut index, flag)?),
+            "--pj" => pj = Some(PathBuf::from(next_value(args, &mut index, flag)?)),
+            "--out" => out_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?)),
+            "--segment" => segment = Some(next_value(args, &mut index, flag)?),
+            "--case" => case_filter = Some(next_value(args, &mut index, flag)?),
+            "--runs" => {
+                let value = next_value(args, &mut index, flag)?;
+                runs = Some(parse_u32_flag(&value, flag)?);
+            }
+            "--warmup" => {
+                let value = next_value(args, &mut index, flag)?;
+                warmup = Some(parse_u32_flag(&value, flag)?);
+            }
+            other => return Err(format!("unknown argument {other:?}; {}", usage())),
+        }
+        index += 1;
+    }
+    let pj = pj
+        .or_else(|| env::var("PJ_SUITE_PJ").ok().map(PathBuf::from))
+        .unwrap_or_else(|| root.join("target/release/pj"));
+    Ok(SuiteConfig {
+        root,
+        pj,
+        out_dir,
+        smoke,
+        segment,
+        case_filter,
+        runs,
+        warmup,
+    })
+}
+
+fn hash_command(args: &[String]) -> Result<(), String> {
+    let [path] = args else {
+        return Err("usage: bench_suite hash <path>".to_owned());
+    };
+    println!("{}", runner::hash_file(Path::new(path))?);
+    Ok(())
+}
+
+fn verify_command(args: &[String]) -> Result<(), String> {
+    let [expected, path] = args else {
+        return Err("usage: bench_suite verify-sha256 <expected_hex> <path>".to_owned());
+    };
+    runner::verify_sha256(expected, Path::new(path))?;
+    println!("sha256 ok: {path}");
+    Ok(())
+}
+
 fn temp_dir() -> Result<PathBuf, String> {
-    let base = std::env::temp_dir();
+    let base = env::temp_dir();
     let unique = format!("pj-bench-suite-selftest-{}", std::process::id());
     let dir = base.join(unique);
     std::fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;

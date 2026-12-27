@@ -37,6 +37,10 @@ bench:
     cargo build --release --locked
     ./scripts/bench.sh
 
+bench-suite-smoke:
+    cargo build --release --locked -p pipejoin-cli --bin pj --example bench_suite
+    ./scripts/bench-suite.sh smoke
+
 demo:
     cargo build --release --locked
     ./scripts/demo.sh
