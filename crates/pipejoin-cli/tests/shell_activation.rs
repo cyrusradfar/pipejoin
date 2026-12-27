@@ -158,7 +158,12 @@ fn wrappers(tag: &str) -> Wrappers {
 fn fake_grep_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("fake-bin");
     std::fs::create_dir_all(&bin).expect("fake bin");
-    write_executable(&bin.join("grep"), "#!/bin/sh\necho FAKE_GREP\n");
+    // Drain stdin before exiting so `cat | grep` under `pipefail` has a
+    // deterministic status; exiting early races `cat` against SIGPIPE.
+    write_executable(
+        &bin.join("grep"),
+        "#!/bin/sh\ncat >/dev/null\necho FAKE_GREP\n",
+    );
     bin
 }
 
