@@ -526,4 +526,103 @@ mod tests {
         assert_eq!(out, b"");
         assert_eq!(status, 0);
     }
+    #[test]
+    fn uniq_parity_matches_host() {
+        let inputs: &[&[u8]] = &[
+            b"a\na\nb\na\n",
+            b"a\na\nb",
+            b"a\na",
+            b"abc",
+            b"abc\n",
+            b"",
+            b"\n\n\na\n",
+            b"a\0\nb\na\0\n",
+            b"a\0b\na\0c\n",
+            b"\0a\n\0b\n",
+            b"a\0\n",
+            b"a\0",
+            b"\0\n",
+            b"a\r\na\r\na\n",
+            b"a\na \na\n",
+            b"a\nb\na\nb\n",
+            b"same\nsame\nsame\n",
+        ];
+        for input in inputs {
+            assert_parity("uniq", input);
+            assert_parity("uniq -c", input);
+        }
+        let many = b"dup\n".repeat(12345);
+        assert_parity("uniq -c", &many);
+        assert_parity("uniq -c", b"x\n".repeat(1000).as_slice());
+    }
+
+    #[test]
+    fn wc_lines_parity_matches_host() {
+        let inputs: &[&[u8]] = &[
+            b"",
+            b"abc",
+            b"a\na\nb",
+            b"\n\n",
+            b"a\0\nb\n",
+            b"a\r\nb\r\n",
+            b"\0\0\0",
+        ];
+        for input in inputs {
+            assert_parity("wc -l", input);
+        }
+        for count in [1_usize, 10, 100, 1000, 12_345] {
+            let input = b"a\n".repeat(count);
+            assert_parity("wc -l", &input);
+        }
+    }
+
+    #[test]
+    fn uniq_wc_pipeline_parity() {
+        assert_parity("uniq | wc -l", b"a\na\nb\nc\nc\n");
+        assert_parity("sort | uniq -c", b"b\na\nb\nc\na\n");
+        assert_parity("sort -n | uniq -c", b"2 b\n2 a\n10\n-1\n");
+        assert_parity("uniq -c | wc -l", b"a\na\nb\n");
+        assert_parity("uniq -c | sort -nr", b"a\na\nb\nc\nc\nc\n");
+    }
+
+    #[test]
+    fn uniq_wc_unsupported_forms_fall_back() {
+        for pipe in [
+            "uniq -d",
+            "uniq -u",
+            "uniq -i",
+            "uniq -D",
+            "uniq -c -d",
+            "uniq -c -c",
+            "uniq file",
+            "uniq -c file",
+            "uniq -",
+            "uniq -cu",
+            "wc",
+            "wc -c",
+            "wc -w",
+            "wc -l -c",
+            "wc -l -l",
+            "wc -l file",
+            "wc -",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        for pipe in ["uniq", "uniq -c", "wc -l"] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\n").rows[0].status,
+                RowStatus::Supported,
+                "expected supported for {pipe}"
+            );
+        }
+        let (out, status) = run_candidate("uniq", b"").expect("supported");
+        assert_eq!(out, b"");
+        assert_eq!(status, 0);
+        let (_, status) = run_candidate("wc -l", b"").expect("supported");
+        assert_eq!(status, 0);
+    }
 }

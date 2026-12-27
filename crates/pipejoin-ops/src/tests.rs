@@ -61,7 +61,10 @@ fn exact_command_matching_and_cat_flags() {
         registry.parse(&words(&["cat", "-n", "a"])),
         CommandParse::Unsupported
     );
-    assert_eq!(registry.names(), vec!["awk", "cat", "cut", "grep", "sort"]);
+    assert_eq!(
+        registry.names(),
+        vec!["awk", "cat", "cut", "grep", "sort", "uniq", "wc"]
+    );
 }
 
 #[test]

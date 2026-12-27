@@ -4,11 +4,14 @@ mod adapter;
 mod awk_print;
 mod build;
 mod cat;
+mod count_format;
 mod cut;
 mod grep;
 mod operator;
 mod operator_build;
 mod sort;
+mod uniq;
+mod wc;
 
 pub use adapter::{CommandAdapter, CommandParse, CommandRegistry};
 pub use build::build_pipeline;
