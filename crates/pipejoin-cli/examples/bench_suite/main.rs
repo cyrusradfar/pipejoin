@@ -11,6 +11,7 @@ mod constants;
 mod model;
 mod plan;
 mod runner;
+mod slices;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 use runner::SuiteConfig;
 
 fn usage() -> &'static str {
-    "usage: bench_suite <selftest|hash|verify-sha256|cut-lines|smoke|run> [flags]"
+    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run> [flags]"
 }
 
 fn main() {
@@ -43,6 +44,8 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "hash" => hash_command(rest),
         "verify-sha256" => verify_command(rest),
         "cut-lines" => cut_lines_command(rest),
+        "slice" => slice_command(rest),
+        "verify-file" => verify_file_command(rest),
         "smoke" => runner::run_suite(&parse_suite_config(rest, true)?),
         "run" => runner::run_suite(&parse_suite_config(rest, false)?),
         other => Err(format!("unknown subcommand {other:?}; {}", usage())),
@@ -123,6 +126,37 @@ fn cut_lines_command(args: &[String]) -> Result<(), String> {
         .map_err(|error| format!("invalid max_bytes {max_bytes:?}: {error}"))?;
     let written = runner::cut_at_last_newline(Path::new(input), Path::new(output), limit)?;
     println!("{written}");
+    Ok(())
+}
+
+fn slice_command(args: &[String]) -> Result<(), String> {
+    let [sample, slice_id, out] = args else {
+        return Err("usage: bench_suite slice <sample> <slice_id> <out>".to_owned());
+    };
+    let (bytes, sha) = slices::materialize_slice(Path::new(sample), slice_id, Path::new(out))?;
+    println!("{slice_id}\t{bytes}\t{sha}");
+    Ok(())
+}
+
+fn verify_file_command(args: &[String]) -> Result<(), String> {
+    let [path, expected_bytes, expected_sha] = args else {
+        return Err(
+            "usage: bench_suite verify-file <path> <expected_bytes> <expected_sha256>".to_owned(),
+        );
+    };
+    let expected = expected_bytes
+        .parse::<u64>()
+        .map_err(|error| format!("invalid expected_bytes {expected_bytes:?}: {error}"))?;
+    let actual_bytes = std::fs::metadata(path)
+        .map_err(|error| format!("stat {path}: {error}"))?
+        .len();
+    if actual_bytes != expected {
+        return Err(format!(
+            "byte mismatch for {path}: expected {expected} got {actual_bytes}"
+        ));
+    }
+    runner::verify_sha256(expected_sha, Path::new(path))?;
+    println!("verify ok: {path}");
     Ok(())
 }
 

@@ -19,6 +19,7 @@ use crate::model::{
     render_meta, render_results, render_samples,
 };
 use crate::plan::{ParsedPlan, parse_explain, verify_expectation};
+use crate::slices;
 use crate::timing::bootstrap_median_ci;
 use crate::validate::{ClaimInput, evaluate_claim, validate_dataset};
 
@@ -106,6 +107,8 @@ struct RunContext {
     runs: u32,
     warmup: u32,
     smoke: bool,
+    corpora: BTreeMap<String, (u64, String)>,
+    corpora_dir: PathBuf,
 }
 
 fn uname_field(flag: &str) -> String {
@@ -584,8 +587,66 @@ fn generated_log_bytes() -> Vec<u8> {
     out.into_bytes()
 }
 
-fn materialize_input(case: &CaseDef, work_dir: &Path) -> Result<(u64, String), String> {
+fn verify_cached_sample(
+    ctx: &RunContext,
+    corpus: &str,
+    expected_bytes: u64,
+    expected_sha: &str,
+) -> Result<PathBuf, String> {
+    let sample_path = slices::corpus_sample_path(&ctx.corpora_dir, corpus);
+    if !sample_path.is_file() {
+        return Err(format!(
+            "corpus {corpus} sample missing: {} (run just bench-suite-fetch)",
+            sample_path.display()
+        ));
+    }
+    let actual_bytes = file_len(&sample_path)?;
+    if actual_bytes != expected_bytes {
+        return Err(format!(
+            "corpus {corpus} sample byte mismatch: expected {expected_bytes} got {actual_bytes}"
+        ));
+    }
+    let actual_sha = common::sha256_file_hex(&sample_path)?;
+    if !actual_sha.eq_ignore_ascii_case(expected_sha) {
+        return Err(format!(
+            "corpus {corpus} sample checksum mismatch: expected {expected_sha} got {actual_sha}"
+        ));
+    }
+    Ok(sample_path)
+}
+
+fn materialize_input(
+    ctx: &RunContext,
+    case: &CaseDef,
+    slice_id: &str,
+    work_dir: &Path,
+) -> Result<(u64, String), String> {
     let primary = work_dir.join("input");
+    if !case.corpus.starts_with("generated-") {
+        let Some((expected_bytes, expected_sha)) = ctx.corpora.get(&case.corpus) else {
+            return Err(format!(
+                "corpus {:?} for case {} is missing from benchmarks/corpora.tsv",
+                case.corpus, case.id
+            ));
+        };
+        let sample_path = verify_cached_sample(ctx, &case.corpus, *expected_bytes, expected_sha)?;
+        let slice_path = ctx
+            .run_base
+            .join("slices")
+            .join(&case.corpus)
+            .join(slice_id);
+        let (bytes, sha) = slices::materialize_slice(&sample_path, slice_id, &slice_path)?;
+        fs::copy(&slice_path, &primary)
+            .map_err(|error| format!("copy slice {}: {error}", slice_path.display()))?;
+        let copied_sha = common::sha256_file_hex(&primary)?;
+        if copied_sha != sha {
+            return Err(format!(
+                "slice copy checksum mismatch for case {}: expected {sha} got {copied_sha}",
+                case.id
+            ));
+        }
+        return Ok((bytes, sha));
+    }
     match case.corpus.as_str() {
         "generated-log" => {
             fs::write(&primary, generated_log_bytes())
@@ -1366,7 +1427,7 @@ fn run_case_matrix(
                 .join(slice_id)
                 .join(mode);
             fresh_dir(&work_dir)?;
-            let (slice_bytes, slice_sha) = materialize_input(case, &work_dir)?;
+            let (slice_bytes, slice_sha) = materialize_input(ctx, case, slice_id, &work_dir)?;
             let pipeline = substitute_pipeline(&case.pipeline);
             let stdin_path = stdin_source(case, &work_dir);
             let cache_base = prepare_cache_dir(&work_dir, mode)?;
@@ -1608,6 +1669,11 @@ fn build_context(
             format!("{os} {arch} (local)"),
         )
     };
+    let corpora = slices::load_corpus_expectations(&cfg.root)?;
+    let corpora_dir = env::var("PJ_SUITE_CORPORA_DIR").map_or_else(
+        |_| cfg.root.join("target/bench-suite/corpora"),
+        PathBuf::from,
+    );
     Ok(RunContext {
         out_dir,
         run_base,
@@ -1640,6 +1706,8 @@ fn build_context(
         runs,
         warmup,
         smoke: cfg.smoke,
+        corpora,
+        corpora_dir,
     })
 }
 

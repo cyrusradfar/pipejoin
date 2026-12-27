@@ -99,6 +99,7 @@ struct FakePlan<'a> {
     pipeline: &'a str,
     case_class: &'a str,
     mode: &'a str,
+    corpus: &'a str,
     whole: bool,
     tier1: u32,
     opacity: u32,
@@ -116,7 +117,7 @@ fn write_fake_manifests(root: &Path, plan: &FakePlan<'_>) -> Result<PathBuf, Str
     let case_row = vec![
         "fake-case".to_owned(),
         "search_extraction".to_owned(),
-        "generated-log".to_owned(),
+        plan.corpus.to_owned(),
         "fake pj negative fixture".to_owned(),
         plan.pipeline.to_owned(),
         plan.case_class.to_owned(),
@@ -212,6 +213,7 @@ fn pass_plan<'a>(pipeline: &'a str, case_class: &'a str, mode: &'a str) -> FakeP
         pipeline,
         case_class,
         mode,
+        corpus: "generated-log",
         whole: false,
         tier1: 1,
         opacity: 0,
@@ -370,6 +372,7 @@ fn whole_fallback_explain_passes_without_summary_counters() {
         pipeline: "cat {file} && echo done",
         case_class: "self_test",
         mode: "whole_fallback",
+        corpus: "generated-log",
         whole: true,
         tier1: 0,
         opacity: 0,
@@ -397,6 +400,162 @@ fn whole_fallback_explain_passes_without_summary_counters() {
     assert!(pj_rows.iter().all(|row| row.plan_tier == "none"));
     assert!(pj_rows.iter().all(|row| row.plan_opaque.is_none()));
     assert!(pj_rows.iter().all(|row| row.plan_boundaries.is_none()));
+}
+
+const CORPORA_HEADER: &str = "id\turl\trevision_or_etag\tarchive_sha256\tarchive_bytes\tpayload\tmember\textract_rule\tsample_bytes\tsample_sha256\tlicense\tattribution\tnotes";
+
+fn write_corpus_fixture(
+    root: &Path,
+    corpus_id: &str,
+    sample: &[u8],
+    write_sample: bool,
+) -> Result<(u64, String), String> {
+    let sha = crate::common::sha256_hex(sample);
+    let bytes = u64::try_from(sample.len()).unwrap_or(0);
+    let manifest = format!(
+        "{CORPORA_HEADER}\n{corpus_id}\tfile://x\trev\t-\t-\tpayload\t-\traw:full\t{bytes}\t{sha}\ttest\ttest\tfixture\n"
+    );
+    fs::write(root.join("benchmarks/corpora.tsv"), manifest)
+        .map_err(|error| format!("write corpora: {error}"))?;
+    if write_sample {
+        let dir = root.join("target/bench-suite/corpora").join(corpus_id);
+        fs::create_dir_all(&dir).map_err(|error| format!("create corpus dir: {error}"))?;
+        fs::write(dir.join("sample"), sample).map_err(|error| format!("write sample: {error}"))?;
+    }
+    Ok((bytes, sha))
+}
+
+fn non_smoke_config(temp: &TempRoot, script: PathBuf) -> SuiteConfig {
+    SuiteConfig {
+        root: temp.path().to_path_buf(),
+        pj: script,
+        out_dir: Some(temp.path().join("out")),
+        smoke: false,
+        segment: None,
+        case_filter: None,
+        runs: Some(1),
+        warmup: Some(0),
+    }
+}
+
+#[test]
+fn corpus_slice_is_verified_and_materialized() {
+    let temp = match TempRoot::new("slice-ok") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    let sample = b"alpha beta\ngamma\n";
+    let (bytes, sha) = match write_corpus_fixture(temp.path(), "corpus-x", sample, true) {
+        Ok(values) => values,
+        Err(error) => panic!("corpus fixture: {error}"),
+    };
+    let plan = FakePlan {
+        pipeline: "cat {file} | wc -l",
+        case_class: "self_test",
+        mode: "pass",
+        corpus: "corpus-x",
+        whole: false,
+        tier1: 1,
+        opacity: 0,
+        boundaries: 0,
+        serial_jobs1: "jobs=1",
+        serial_other: "small input",
+    };
+    let script = match write_fake_manifests(temp.path(), &plan) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    if let Err(error) = run_suite(&non_smoke_config(&temp, script)) {
+        panic!("expected sliced corpus run to succeed, got: {error}");
+    }
+    let text = match fs::read_to_string(temp.path().join("out/results.tsv")) {
+        Ok(text) => text,
+        Err(error) => panic!("read results: {error}"),
+    };
+    let rows = match parse_results(&text) {
+        Ok(rows) => rows,
+        Err(error) => panic!("parse results: {error}"),
+    };
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row.slice_bytes == bytes));
+    assert!(rows.iter().all(|row| row.slice_sha256 == sha));
+    assert!(rows.iter().all(|row| row.status == "ok"));
+    assert!(rows.iter().all(|row| row.parity_ok == 1));
+    assert!(rows.iter().all(|row| row.exit_code == Some(0)));
+}
+
+#[test]
+fn missing_corpus_sample_fails_closed() {
+    let temp = match TempRoot::new("slice-missing") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    if let Err(error) = write_corpus_fixture(temp.path(), "corpus-x", b"alpha\n", false) {
+        panic!("corpus fixture: {error}");
+    }
+    let plan = FakePlan {
+        pipeline: "cat {file} | wc -l",
+        case_class: "self_test",
+        mode: "pass",
+        corpus: "corpus-x",
+        whole: false,
+        tier1: 1,
+        opacity: 0,
+        boundaries: 0,
+        serial_jobs1: "jobs=1",
+        serial_other: "small input",
+    };
+    let script = match write_fake_manifests(temp.path(), &plan) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    let error = run_suite(&non_smoke_config(&temp, script)).err();
+    let Some(error) = error else {
+        panic!("expected missing sample failure");
+    };
+    assert!(error.contains("sample missing"), "error: {error}");
+}
+
+#[test]
+fn corrupt_corpus_sample_fails_closed() {
+    let temp = match TempRoot::new("slice-corrupt") {
+        Ok(temp) => temp,
+        Err(error) => panic!("temp root: {error}"),
+    };
+    let sample = b"alpha beta\ngamma\n";
+    if let Err(error) = write_corpus_fixture(temp.path(), "corpus-x", sample, false) {
+        panic!("corpus fixture: {error}");
+    }
+    let dir = temp.path().join("target/bench-suite/corpora/corpus-x");
+    if let Err(error) = fs::create_dir_all(&dir) {
+        panic!("create dir: {error}");
+    }
+    // Same byte length, different bytes -> checksum mismatch before timing.
+    let corrupt = vec![b'x'; sample.len()];
+    if let Err(error) = fs::write(dir.join("sample"), corrupt) {
+        panic!("write corrupt sample: {error}");
+    }
+    let plan = FakePlan {
+        pipeline: "cat {file} | wc -l",
+        case_class: "self_test",
+        mode: "pass",
+        corpus: "corpus-x",
+        whole: false,
+        tier1: 1,
+        opacity: 0,
+        boundaries: 0,
+        serial_jobs1: "jobs=1",
+        serial_other: "small input",
+    };
+    let script = match write_fake_manifests(temp.path(), &plan) {
+        Ok(script) => script,
+        Err(error) => panic!("manifests: {error}"),
+    };
+    let error = run_suite(&non_smoke_config(&temp, script)).err();
+    let Some(error) = error else {
+        panic!("expected corrupt sample failure");
+    };
+    assert!(error.contains("checksum mismatch"), "error: {error}");
 }
 
 #[test]
