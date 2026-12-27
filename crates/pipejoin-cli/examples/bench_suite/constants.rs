@@ -44,6 +44,9 @@ pub(crate) const CACHE_MODES: [&str; 3] = ["none", "warm", "cold"];
 /// Allowed arm identifiers.
 pub(crate) const ARMS: [&str; 5] = ["shell", "pj_serial", "pj_j4", "pj_default", "pj_sh"];
 
+/// Arms allowed in USD pricing inputs (default jobs are host-specific).
+pub(crate) const PRICING_ARMS: [&str; 2] = ["pj_serial", "pj_j4"];
+
 /// Allowed row statuses.
 pub(crate) const STATUSES: [&str; 3] = ["ok", "skipped", "failed"];
 

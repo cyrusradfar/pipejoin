@@ -182,27 +182,22 @@ fn col_u32(table: &Table, row: &[String], name: &str) -> Result<u32, String> {
     parse_u32(col(table, row, name)?, name)
 }
 
-#[cfg(test)]
 fn col_u64(table: &Table, row: &[String], name: &str) -> Result<u64, String> {
     parse_u64(col(table, row, name)?, name)
 }
 
-#[cfg(test)]
 fn col_i32(table: &Table, row: &[String], name: &str) -> Result<i32, String> {
     parse_i32(col(table, row, name)?, name)
 }
 
-#[cfg(test)]
 fn col_flag(table: &Table, row: &[String], name: &str) -> Result<u8, String> {
     parse_flag(col(table, row, name)?, name)
 }
 
-#[cfg(test)]
 fn col_opt_f64(table: &Table, row: &[String], name: &str) -> Result<Option<f64>, String> {
     parse_opt_f64(col(table, row, name)?, name)
 }
 
-#[cfg(test)]
 fn col_opt_u64(table: &Table, row: &[String], name: &str) -> Result<Option<u64>, String> {
     let raw = col(table, row, name)?;
     if raw.is_empty() {
@@ -211,7 +206,6 @@ fn col_opt_u64(table: &Table, row: &[String], name: &str) -> Result<Option<u64>,
     parse_u64(raw, name).map(Some)
 }
 
-#[cfg(test)]
 fn col_opt_i32(table: &Table, row: &[String], name: &str) -> Result<Option<i32>, String> {
     let raw = col(table, row, name)?;
     if raw.is_empty() {
@@ -220,7 +214,6 @@ fn col_opt_i32(table: &Table, row: &[String], name: &str) -> Result<Option<i32>,
     parse_i32(raw, name).map(Some)
 }
 
-#[cfg(test)]
 fn col_opt_u32(table: &Table, row: &[String], name: &str) -> Result<Option<u32>, String> {
     let raw = col(table, row, name)?;
     if raw.is_empty() {
@@ -236,14 +229,12 @@ pub(crate) fn parse_u32(raw: &str, name: &str) -> Result<u32, String> {
 }
 
 /// Parse a 64-bit unsigned integer field.
-#[cfg(test)]
 pub(crate) fn parse_u64(raw: &str, name: &str) -> Result<u64, String> {
     raw.parse::<u64>()
         .map_err(|error| format!("invalid u64 for {name}: {raw:?} ({error})"))
 }
 
 /// Parse a signed integer field.
-#[cfg(test)]
 pub(crate) fn parse_i32(raw: &str, name: &str) -> Result<i32, String> {
     raw.parse::<i32>()
         .map_err(|error| format!("invalid i32 for {name}: {raw:?} ({error})"))
@@ -261,7 +252,6 @@ pub(crate) fn parse_flag(raw: &str, name: &str) -> Result<u8, String> {
 }
 
 /// Parse an optional float field, rejecting non-finite values.
-#[cfg(test)]
 pub(crate) fn parse_opt_f64(raw: &str, name: &str) -> Result<Option<f64>, String> {
     if raw.is_empty() {
         return Ok(None);
@@ -276,7 +266,6 @@ pub(crate) fn parse_opt_f64(raw: &str, name: &str) -> Result<Option<f64>, String
 }
 
 /// Parse a required finite float field.
-#[cfg(test)]
 pub(crate) fn parse_f64(raw: &str, name: &str) -> Result<f64, String> {
     let value = raw
         .parse::<f64>()
@@ -482,7 +471,6 @@ impl Meta {
     }
 
     /// Read a finite float field.
-    #[cfg(test)]
     pub(crate) fn get_f64(&self, key: &str) -> Result<f64, String> {
         parse_f64(self.require(key)?, key)
     }
@@ -500,7 +488,6 @@ impl Meta {
     }
 
     /// Parse and validate a metadata key/value table.
-    #[cfg(test)]
     pub(crate) fn from_table(table: &Table) -> Result<Self, String> {
         table.require_headers(&META_COLUMNS)?;
         let mut meta = Self::default();
@@ -646,7 +633,6 @@ impl ResultRow {
     }
 
     /// Parse one row from a validated `results.tsv` table.
-    #[cfg(test)]
     pub(crate) fn from_row(table: &Table, row: &[String]) -> Result<Self, String> {
         Ok(Self {
             schema_version: col_u32(table, row, "schema_version")?,
@@ -758,7 +744,6 @@ impl SampleRow {
     }
 
     /// Parse one row from a validated `samples.tsv` table.
-    #[cfg(test)]
     pub(crate) fn from_row(table: &Table, row: &[String]) -> Result<Self, String> {
         Ok(Self {
             schema_version: col_u32(table, row, "schema_version")?,
@@ -813,7 +798,6 @@ pub(crate) fn render_meta(meta: &Meta) -> String {
 }
 
 /// Parse `results.tsv` into rows.
-#[cfg(test)]
 pub(crate) fn parse_results(text: &str) -> Result<Vec<ResultRow>, String> {
     let table = Table::parse(text)?;
     table.require_headers(&RESULTS_COLUMNS)?;
@@ -825,7 +809,6 @@ pub(crate) fn parse_results(text: &str) -> Result<Vec<ResultRow>, String> {
 }
 
 /// Parse `samples.tsv` into rows.
-#[cfg(test)]
 pub(crate) fn parse_samples(text: &str) -> Result<Vec<SampleRow>, String> {
     let table = Table::parse(text)?;
     table.require_headers(&SAMPLES_COLUMNS)?;
@@ -837,7 +820,6 @@ pub(crate) fn parse_samples(text: &str) -> Result<Vec<SampleRow>, String> {
 }
 
 /// Parse `meta.tsv` into metadata.
-#[cfg(test)]
 pub(crate) fn parse_meta(text: &str) -> Result<Meta, String> {
     let table = Table::parse(text)?;
     Meta::from_table(&table)

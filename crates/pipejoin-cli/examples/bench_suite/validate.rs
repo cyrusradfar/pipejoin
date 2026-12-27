@@ -1,12 +1,14 @@
 //! Shared validation and claim derivation for benchmark result data.
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::constants::{
     ARMS, CACHE_MODES, CASE_CLASSES, EVIDENCE_CLASSES, EXCLUSION_REASONS, MIN_CLAIM_RUNS, OUTCOMES,
     SCHEMA_VERSION, SEGMENTS, STATUSES,
 };
-use crate::model::{Meta, ResultRow, SampleRow};
+use crate::model::{Meta, ResultRow, SampleRow, parse_meta, parse_results, parse_samples};
 
 /// Inputs to the single claim-derivation function.
 #[derive(Debug, Clone)]
@@ -619,6 +621,88 @@ fn check_sample_counts(results: &[ResultRow], samples: &[SampleRow]) -> Result<(
         }
     }
     Ok(())
+}
+
+/// One validated run dataset loaded from a result directory.
+#[derive(Debug, Clone)]
+pub(crate) struct Dataset {
+    pub dir: PathBuf,
+    pub meta: Meta,
+    pub results: Vec<ResultRow>,
+    pub samples: Vec<SampleRow>,
+}
+
+impl Dataset {
+    /// Run identifier recorded in metadata.
+    pub(crate) fn run_id(&self) -> &str {
+        self.meta.get("run_id")
+    }
+
+    /// Host identifier recorded in metadata.
+    pub(crate) fn host_id(&self) -> &str {
+        self.meta.get("host_id")
+    }
+
+    /// Whether this dataset is the primary native Linux Docker host.
+    pub(crate) fn is_primary(&self) -> bool {
+        self.meta.get_flag("is_primary_host").unwrap_or(0) == 1
+    }
+}
+
+/// Load and validate one result directory (`meta.tsv`, `results.tsv`, `samples.tsv`).
+pub(crate) fn load_dataset(dir: &Path) -> Result<Dataset, String> {
+    let read = |name: &str| -> Result<String, String> {
+        fs::read_to_string(dir.join(name))
+            .map_err(|error| format!("read {}/{name}: {error}", dir.display()))
+    };
+    let meta = parse_meta(&read("meta.tsv")?)?;
+    let results = parse_results(&read("results.tsv")?)?;
+    let samples = parse_samples(&read("samples.tsv")?)?;
+    validate_dataset(&meta, &results, &samples)?;
+    Ok(Dataset {
+        dir: dir.to_path_buf(),
+        meta,
+        results,
+        samples,
+    })
+}
+
+/// Load, validate, and order multiple host datasets (primary host first, then
+/// host id). Rejects duplicate host ids and missing primary hosts.
+pub(crate) fn load_datasets(dirs: &[PathBuf]) -> Result<Vec<Dataset>, String> {
+    if dirs.is_empty() {
+        return Err("no result directories provided".to_owned());
+    }
+    let mut datasets = Vec::with_capacity(dirs.len());
+    let mut hosts = BTreeSet::new();
+    for dir in dirs {
+        let dataset = load_dataset(dir)?;
+        let host = dataset.meta.require("host_id")?.to_owned();
+        if !hosts.insert(host.clone()) {
+            return Err(format!("duplicate host_id in inputs: {host}"));
+        }
+        let primary = dataset.meta.get_flag("is_primary_host")? == 1;
+        let emulated = dataset.meta.get_flag("emulated")? == 1;
+        let run_kind = dataset.meta.require("run_kind")?;
+        if primary && (run_kind != "docker" || emulated) {
+            return Err(format!(
+                "host {host}: is_primary_host=1 requires a native Docker run (run_kind=docker, emulated=0)"
+            ));
+        }
+        datasets.push(dataset);
+    }
+    if !datasets.iter().any(Dataset::is_primary) {
+        return Err(
+            "missing primary host: inputs need at least one native Linux Docker run with is_primary_host=1"
+                .to_owned(),
+        );
+    }
+    datasets.sort_by(|left, right| {
+        let left_key = (u8::from(!left.is_primary()), left.host_id().to_owned());
+        let right_key = (u8::from(!right.is_primary()), right.host_id().to_owned());
+        left_key.cmp(&right_key)
+    });
+    Ok(datasets)
 }
 
 /// One-line headline claim summary; all-inconclusive data yields `no headline claim`.

@@ -56,6 +56,10 @@ bench-suite-fetch:
 bench-suite-docker *args:
     ./scripts/bench-suite-docker.sh {{args}}
 
+bench-suite-report *args:
+    cargo build --release --locked -p pipejoin-cli --example bench_suite
+    ./scripts/bench-suite.sh report {{args}}
+
 demo:
     cargo build --release --locked
     ./scripts/demo.sh

@@ -10,6 +10,7 @@ mod common;
 mod constants;
 mod model;
 mod plan;
+mod report;
 mod runner;
 mod slices;
 #[cfg(test)]
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 use runner::SuiteConfig;
 
 fn usage() -> &'static str {
-    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run> [flags]"
+    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report> [flags]"
 }
 
 fn main() {
@@ -48,6 +49,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "verify-file" => verify_file_command(rest),
         "smoke" => runner::run_suite(&parse_suite_config(rest, true)?),
         "run" => runner::run_suite(&parse_suite_config(rest, false)?),
+        "report" => report::run_report(rest),
         other => Err(format!("unknown subcommand {other:?}; {}", usage())),
     }
 }
