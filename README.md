@@ -62,13 +62,19 @@ Environment overrides:
 - `PJ_VERSION` release version (default `0.1.0`).
 - `PJ_RELEASE_BASE_URL` release download base URL (default `https://github.com/cyrusradfar/pipejoin/releases/download/v$PJ_VERSION`). A `file://` URL to a local fake release layout is also supported for offline testing.
 
-### Homebrew
+### Homebrew (in-repo formula)
+
+Pipejoin ships its formula in this repository at `Formula/pipejoin.rb`. Tap this repository and install:
 
 ```sh
-brew install cyrusradfar/tap/pipejoin
+brew tap cyrusradfar/pipejoin https://github.com/cyrusradfar/pipejoin
+brew trust --formula cyrusradfar/pipejoin/pipejoin
+brew install cyrusradfar/pipejoin/pipejoin
 ```
 
-The formula installs `pj` and the `pj-sh` / `pj-bash` symlinks. The tap is created at release time and verified with `brew audit --strict` and a local install smoke test.
+Homebrew 7 requires trusting a non-official tap formula before installing it.
+
+The formula downloads the published macOS arm64 or x86_64 release tarball, verifies SHA-256, installs `pj`, and creates `pj-sh` / `pj-bash` symlinks. It is verified with `brew audit --strict` and a local install smoke test after release publication.
 
 ### Cargo install
 
