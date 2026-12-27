@@ -141,6 +141,7 @@ fn reason_cell(value: &str) -> String {
 pub(crate) struct ReportExtras {
     pub census: Option<CensusSummary>,
     pub calc: Option<CalcSummary>,
+    pub export_dir: Option<PathBuf>,
 }
 
 /// Snapshot static-eligible routing share from `census_funnel.tsv`.
@@ -969,7 +970,12 @@ pub(crate) fn relative_dir(report_path: &Path, target_dir: &Path) -> String {
     }
 }
 
-fn render_raw_links(out: &mut String, datasets: &[Dataset], out_path: &Path) {
+fn render_raw_links(
+    out: &mut String,
+    datasets: &[Dataset],
+    out_path: &Path,
+    export_dir: Option<&Path>,
+) {
     out.push_str("## Raw inputs\n\n");
     for dataset in datasets {
         let base = relative_dir(out_path, &dataset.dir);
@@ -984,6 +990,18 @@ fn render_raw_links(out: &mut String, datasets: &[Dataset], out_path: &Path) {
             meta_label(dataset),
             dataset.host_id(),
             dataset.run_id()
+        );
+    }
+    if let Some(export_dir) = export_dir {
+        let base = relative_dir(out_path, export_dir);
+        let prefix = if base == "." {
+            String::new()
+        } else {
+            format!("{base}/")
+        };
+        let _ = writeln!(
+            out,
+            "- Presentation export: [manifest.json]({prefix}manifest.json), [data_dictionary.json]({prefix}data_dictionary.json), [DATA_DICTIONARY.md]({prefix}DATA_DICTIONARY.md), [charts.json]({prefix}charts.json) — chart-ready CSV/JSON without prose parsing."
         );
     }
     out.push('\n');
@@ -1018,7 +1036,7 @@ pub(crate) fn render_report(
     render_not_helped(&mut out, datasets);
     render_method(&mut out, datasets);
     render_guardrails(&mut out);
-    render_raw_links(&mut out, datasets, out_path);
+    render_raw_links(&mut out, datasets, out_path, extras.export_dir.as_deref());
     Ok(out)
 }
 
@@ -1091,6 +1109,7 @@ struct ReportArgs {
     check: bool,
     census: Option<PathBuf>,
     calc: Option<PathBuf>,
+    export: Option<PathBuf>,
 }
 
 fn parse_arguments(args: &[String]) -> Result<ReportArgs, String> {
@@ -1100,6 +1119,7 @@ fn parse_arguments(args: &[String]) -> Result<ReportArgs, String> {
     let mut check = false;
     let mut census = None;
     let mut calc = None;
+    let mut export = None;
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -1140,6 +1160,13 @@ fn parse_arguments(args: &[String]) -> Result<ReportArgs, String> {
                         .ok_or_else(|| "missing value for --calc".to_owned())?,
                 ));
             }
+            "--export" => {
+                index += 1;
+                export = Some(PathBuf::from(
+                    args.get(index)
+                        .ok_or_else(|| "missing value for --export".to_owned())?,
+                ));
+            }
             "--check" => check = true,
             other => return Err(format!("report: unknown argument {other:?}")),
         }
@@ -1152,13 +1179,27 @@ fn parse_arguments(args: &[String]) -> Result<ReportArgs, String> {
         check,
         census,
         calc,
+        export,
     })
+}
+
+fn latest_export_dir(root: &Path) -> Option<PathBuf> {
+    let base = root.join("benchmarks/exports");
+    let entries = fs::read_dir(base).ok()?;
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && path.join("manifest.json").is_file())
+        .collect();
+    dirs.sort();
+    dirs.pop()
 }
 
 fn load_extras(
     root: &Path,
     census: Option<PathBuf>,
     calc: Option<PathBuf>,
+    export: Option<PathBuf>,
 ) -> Result<ReportExtras, String> {
     let census_dir = census.or_else(|| {
         latest_dir_with(
@@ -1176,6 +1217,7 @@ fn load_extras(
     Ok(ReportExtras {
         census: census_dir.as_deref().map(load_census_summary).transpose()?,
         calc: calc_dir.as_deref().map(load_calc_summary).transpose()?,
+        export_dir: export.or_else(|| latest_export_dir(root)),
     })
 }
 
@@ -1190,7 +1232,7 @@ pub(crate) fn run_report(args: &[String]) -> Result<(), String> {
     } else {
         parsed.inputs
     };
-    let extras = load_extras(&parsed.root, parsed.census, parsed.calc)?;
+    let extras = load_extras(&parsed.root, parsed.census, parsed.calc, parsed.export)?;
     let datasets = load_datasets(&input_dirs)?;
     let content = render_report(&datasets, &out_path, &extras)?;
     write_report(&out_path, &content, parsed.check)?;
@@ -1660,6 +1702,7 @@ mod tests {
                     rows: sensitivity_rows,
                 },
             }),
+            export_dir: Some(PathBuf::from("/repo/benchmarks/exports/export-golden")),
         };
         let out_path = Path::new("/repo/docs/reports/benchmark-suite.md");
         let report = match render_report(&[golden_dataset()], out_path, &extras) {
@@ -1689,6 +1732,13 @@ mod tests {
         ));
         assert!(!report.contains("Pending census"));
         assert!(!report.contains("pending replay and calculator"));
+        assert!(
+            report
+                .contains("[manifest.json](../../benchmarks/exports/export-golden/manifest.json)")
+        );
+        assert!(
+            report.contains("[charts.json](../../benchmarks/exports/export-golden/charts.json)")
+        );
     }
 
     #[test]

@@ -128,6 +128,7 @@ just bench-suite-docker --smoke
 just bench-suite-census       # static routing census from pinned NL2Bash + SWE trajectories
 just bench-suite-replay       # command-mix replay -> modeled per-task savings
 just bench-suite-calc         # measured per-1,000-call + modeled per-1,000-task calculator + sensitivity
+just bench-suite-export --out benchmarks/exports/<run-id>
 just bench-suite-report --inputs <result dirs...> --out docs/reports/benchmark-suite.md
 just bench-suite-report --check
 ```
@@ -291,7 +292,7 @@ sizes `xs`, `--size`, `m`).
   (`vcpu_hour_usd`, `vcpus`, `critical_path`, `size_class`) per arm and metric
   (`container_usd`, `wall_saved_s`) with all other levers at base.
 
-`bench_suite report` accepts optional `--census DIR` and `--calc DIR` (defaults
+`bench_suite report` accepts optional `--census DIR`, `--calc DIR`, and `--export DIR` (defaults
 to the latest matching directories under `benchmarks/results/`) and renders the
 "How much does this save agents?" section: measured seconds saved per 1,000
 eligible calls, snapshot static-eligible routing share with its snapshot
@@ -299,6 +300,48 @@ interval, modeled per-1,000-task table and low/base/high range, formula,
 assumptions, one-way sensitivity table, and explicit Measured vs Modeled
 labels. Without census/calc inputs the section shows pending placeholders.
 `--check` still regenerates and fails on drift.
+
+### Presentation export, data dictionary, and chart specs
+
+`just bench-suite-export --out benchmarks/exports/<run-id> [--check]` (or
+`./scripts/bench-suite.sh export [--inputs DIRS...] [--census DIR] [--replay DIR]
+[--calc DIR] [--out DIR] [--check]`) derives every chart-ready file from the
+same shared validated model and writes deterministic UTF-8 CSV (RFC 4180
+quoting, LF endings, decimal dot, no dynamic timestamps):
+
+- `observations.csv` (tidy measured metrics per run/host/case/slice/cache/arm/
+  metric/statistic; skipped/failed rows explicit with blank metrics and
+  `skip_reason`; zero-denominator ratios blank with flags; no non-finite
+  numbers), `samples.csv` (every raw round), `coverage.csv` (expected/present/
+  skipped/failed/missing), `hosts.csv` (flattened run metadata), `cases.csv`
+  (case + corpus/license metadata), and `assumptions.csv` (locale, input
+  profile, wrapper routing, snapshot caveat, size classes, editable calculator
+  levers, token-cost invariance, pricing arms, fallback term, stop rule).
+- `funnel.csv`, `templates.csv`, `per_task.csv` from census aggregates (never
+  pooled; locale is an assumption, not a count stage; raw commands are never
+  exported).
+- `replay_per_task.csv` (modeled per-task savings), `scenarios.csv` (measured
+  per-1,000-call + modeled per-1,000-task scenarios), and `sensitivity.csv`
+  (one-way tornado data), all traceable to run/host/source.
+- `manifest.json` (`export_schema_version`, deterministic `export_id`,
+  `run_ids`, `generator_commit`, `claim_policy_version`, input/output path +
+  SHA-256 + row counts + columns, schema/dictionary/charts versions; uses the
+  pure-std SHA-256 helper).
+- `data_dictionary.json` + `DATA_DICTIONARY.md` generated from the same CSV
+  header constants: files, column dictionary (name, type, unit, allowed values,
+  description), label/outcome rules, canonical ordering, precision, null/skip
+  semantics, guardrails, and chart map.
+- `charts.json` with 10 named chart specifications (speedup by size, arm
+  comparison, wall vs CPU tradeoff, cold vs warm Tier 2, fallback overhead,
+  routing funnel, template frequency, per-task views, savings tornado, where
+  pj does not help) listing real files, columns, filters, encodings, notes, and
+  guardrails.
+
+Same inputs produce byte-identical outputs; shuffled input order produces the
+same canonical ordering; `--check` fails on any drift from an existing export
+directory. The report links the export directory (`manifest.json`,
+`data_dictionary.json`, `DATA_DICTIONARY.md`, `charts.json`) under Raw inputs
+when supplied with `--export` (or auto-discovered under `benchmarks/exports/`).
 
 ### Adding a case
 

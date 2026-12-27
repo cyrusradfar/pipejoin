@@ -10,6 +10,7 @@ mod common;
 mod calc;
 mod census;
 mod constants;
+mod export;
 mod model;
 mod plan;
 mod replay;
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 use runner::SuiteConfig;
 
 fn usage() -> &'static str {
-    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report|census|replay|calc> [flags]"
+    "usage: bench_suite <selftest|hash|verify-sha256|verify-file|cut-lines|slice|smoke|run|report|census|replay|calc|export> [flags]"
 }
 
 fn main() {
@@ -56,6 +57,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "census" => census::run_census(rest),
         "replay" => replay::run_replay(rest),
         "calc" => calc::run_calc(rest),
+        "export" => export::run_export(rest),
         other => Err(format!("unknown subcommand {other:?}; {}", usage())),
     }
 }

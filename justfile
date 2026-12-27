@@ -76,6 +76,10 @@ bench-suite-calc:
     cargo build --release --locked -p pipejoin-cli --example bench_suite
     ./scripts/bench-suite.sh calc
 
+bench-suite-export *args:
+    cargo build --release --locked -p pipejoin-cli --example bench_suite
+    ./scripts/bench-suite.sh export {{args}}
+
 demo:
     cargo build --release --locked
     ./scripts/demo.sh
