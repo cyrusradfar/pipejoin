@@ -750,4 +750,91 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn tail_parity_matches_host() {
+        let twelve = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n".as_slice();
+        let inputs: &[&[u8]] = &[
+            b"",
+            b"a",
+            b"a\nb",
+            b"a\nb\n",
+            b"\n\n\n",
+            b"a\0\nb\nc\0",
+            b"a\r\nb\r\n",
+            b"a\0b\nc\n",
+        ];
+        for input in inputs {
+            assert_parity("tail", input);
+            assert_parity("tail -n 1", input);
+            assert_parity("tail -n 2", input);
+            assert_parity("tail -n 3", input);
+            assert_parity("tail -n 100", input);
+        }
+        for pipeline in [
+            "tail",
+            "tail -n 1",
+            "tail -n1",
+            "tail -n 2",
+            "tail -n 12",
+            "tail -n 100",
+        ] {
+            assert_parity(pipeline, twelve);
+        }
+        let many = b"line\n".repeat(50_000);
+        assert_parity("tail -n 3", &many);
+        assert_parity("tail", &many);
+    }
+
+    #[test]
+    fn tail_pipeline_parity() {
+        assert_parity("grep a | tail -n 2", b"a1\nb\na2\na3\n");
+        assert_parity("sort | tail -n 2", b"c\nb\na\n");
+        assert_parity("tail -n 2 | wc -l", b"a\nb\nc\nd\n");
+        assert_parity("head -n 5 | tail -n 2", b"1\n2\n3\n4\n5\n6\n7\n");
+        assert_parity("tail -n 3 | sort -r", b"c\nb\na\nd\n");
+        assert_parity("uniq | tail -n 1", b"a\na\nb\nc\nc\n");
+    }
+
+    #[test]
+    fn tail_unsupported_forms_fall_back() {
+        for pipe in [
+            "tail -n 0",
+            "tail -n0",
+            "tail -n 00",
+            "tail -n 010",
+            "tail -n 01",
+            "tail -n 08",
+            "tail -n 0x5",
+            "tail -n -1",
+            "tail -n +2",
+            "tail +2",
+            "tail -5",
+            "tail -c 3",
+            "tail file",
+            "tail -n 2 file",
+            "tail -f",
+            "tail -q",
+            "tail -n",
+            "tail -n x",
+            "tail -n2x",
+            "tail --lines=2",
+            "tail -n1 -n2",
+        ] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\nb\n").rows[0].status,
+                RowStatus::Opaque,
+                "expected fallback for {pipe}"
+            );
+        }
+        for pipe in ["tail", "tail -n 1", "tail -n1", "tail -n 10"] {
+            assert_eq!(
+                planned_pipeline(pipe, b"a\nb\n").rows[0].status,
+                RowStatus::Supported,
+                "expected supported for {pipe}"
+            );
+        }
+        let (out, status) = run_candidate("tail -n 2", b"").expect("supported");
+        assert_eq!(out, b"");
+        assert_eq!(status, 0);
+    }
 }

@@ -24,8 +24,8 @@
 | PJ-012 | `awk` field projection (Tier 1) | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 1f4270a | — |
 | PJ-013 | `sort` operator | 3 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | ea18f55 | — |
 | PJ-014 | `uniq` and `wc -l` aggregates | 2 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | 95c8662 | — |
-| PJ-015 | `head` limit operator | 1 | PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
-| PJ-016 | `tail` window operator | 1 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
+| PJ-015 | `head` limit operator | 1 | PJ-008 | ✅ Done | ✅ | ✅ | 1d05588 | — |
+| PJ-016 | `tail` window operator | 1 | PJ-006, PJ-008 | ✅ Done | ✅ | ✅ | pending | — |
 | PJ-017 | `tr` byte translator | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-018 | `sed -n` line-range selector | 2 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |
 | PJ-019 | `jq -r` simple path projection | 3 | PJ-006, PJ-008 | ⏳ Pending | ❌ | ❌ | — | — |

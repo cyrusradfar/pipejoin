@@ -63,7 +63,9 @@ fn exact_command_matching_and_cat_flags() {
     );
     assert_eq!(
         registry.names(),
-        vec!["awk", "cat", "cut", "grep", "head", "sort", "uniq", "wc"]
+        vec![
+            "awk", "cat", "cut", "grep", "head", "sort", "tail", "uniq", "wc"
+        ]
     );
 }
 
