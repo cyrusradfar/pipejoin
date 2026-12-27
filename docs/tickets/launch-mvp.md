@@ -4,7 +4,7 @@
 * **Design:** `docs/design/launch-mvp.md`
 * **Burndown:** `docs/tickets/launch-mvp-burndown.md`
 * **Date:** 2026-12-26
-* **Total:** 26 tickets, 62 SP
+* **Total:** 31 tickets, 73 SP
 
 **Global rules for every ticket**
 
@@ -68,13 +68,18 @@
 - **Owner:** orchestrator
 - **Scope:**
   - Parse args in `pipejoin-cli`: `pj '<pipeline>'`, `--explain '<pipeline>'`,
-    `--help`, `--version`, `--`. Exactly one pipeline arg required; non-UTF-8 arg and
-    empty/whitespace pipeline exit 2 with diagnostic.
+    `--jobs N`, `--help`, `--version`, `--`. Exactly one pipeline arg required;
+    non-UTF-8 arg and empty/whitespace pipeline exit 2 with diagnostic.
+  - `--jobs N`: integer 1..=256; `1` forces serial; default is
+    `available_parallelism` capped at 32; out-of-range/non-integer exit 2. Works with
+    `--explain`.
   - `--version` prints `pj <Cargo package version>`; help lists usage and exit codes.
   - Planner/execution call stubs with typed errors (wired in later tickets).
 - **Acceptance:**
   - Tests cover help/version exit 0; missing/unknown/empty/extra args exit 2; `--`
-    handling; `--explain` recognized (placeholder path until PJ-017).
+    handling; `--jobs` validation (`0`, negative, 257, non-integer exit 2; `1` and
+    `256` accepted; default policy capped at 32); `--explain` recognized (placeholder
+    path until PJ-020).
 - **Gate:** `just check` + CLI unit tests.
 
 ---
@@ -108,8 +113,9 @@
 - **Owner:** orchestrator (systems-architect + engineering-manager review)
 - **Scope:**
   - Define `PipelineIr`, `Source`, `PlanItem::{Stage,OpaqueRun}`, `Stage`,
-    `StageOp` specs (`FilterSpec`, `ProjectSpec`, `MapSpec`, `AggregateSpec`,
-    `SortSpec`, `LimitSpec`), `Tier`, `StageProperties`.
+    `StageOp` variants (`FilterSpec`, `ProjectSpec`, `MapSpec`, `RangeSpec`,
+    `AggregateSpec`, `SortSpec`, `WindowSpec`), `Tier`,
+    `StageProperties { tier, materializing, chunk_safe }`.
   - Implement `Pass` trait, `PassManager`, `DropIdentityCatPass` (remove bare `cat`
     identity), and `FuseStreamingPass` (group consecutive supported non-materializing
     stages; `Sort` and opaque runs break groups; compute explain counts per design).
@@ -118,7 +124,8 @@
 - **Acceptance:**
   - Unit tests for pass purity (input unchanged), ordering, identity removal in first
     and middle positions, group boundaries around `Sort`, mixed supported/opaque runs,
-    count formulas (all-fused, one opaque, whole fallback).
+    count formulas (all-fused, one opaque, whole fallback), and `chunk_safe` carried
+    through specs without name checks.
   - Rustdoc on public traits/IR definitions; no unwrap/expect.
 - **Gate:** `just check` + IR/pass tests.
 
@@ -139,7 +146,7 @@
 
 ---
 
-## Phase 2 — Tier 1 runtime and operators (25 SP)
+## Phase 2 — Tier 1 runtime and operators (36 SP)
 
 ### PJ-007 — Input, line scanner, and buffered output (3 SP)
 
@@ -289,13 +296,66 @@
     head before/after another stage, early stop does not print broken-pipe errors.
 - **Gate:** `just check` + head parity tests.
 
-### PJ-016 — `jq -r` simple path projection (3 SP)
+### PJ-016 — `tail` window operator (1 SP)
+
+- **Depends on:** PJ-006, PJ-008
+- **Owner:** orchestrator
+- **Scope:**
+  - Adapter for `tail`, `tail -n N`, `tail -nN` with positive integer N, default 10,
+    stdin only; N=0, negative, `+N`, `-c`, files, other flags → opaque.
+  - Operator keeps a bounded ring buffer of the last N owned records and emits them in
+    original order at `finish` with exact bytes and final-newline state; stage status 0,
+    memory O(N × line length). Mark `chunk_safe = false`.
+- **Acceptance:**
+  - Parity tests vs host tail: default 10, N=1, N<lines, N==lines, N>lines, empty
+    input, no trailing newline, binary/CRLF; memory stays bounded for many more than N
+    input records; fallback for N=0, negative, `+N`, `-c`, files.
+- **Gate:** `just check` + tail parity tests.
+
+### PJ-017 — `tr` byte translator (2 SP)
+
+- **Depends on:** PJ-006, PJ-008
+- **Owner:** orchestrator
+- **Scope:**
+  - Adapter for `tr SET1 SET2`, `tr -d SET1`, `tr -s SET1` only. Sets contain literal
+    bytes, escapes (`\\`, `\n`, `\t`, `\r`, octal `\NNN`), and byte ranges (`a-z`);
+    POSIX classes, `-c`/`-C`/`-t`, combined `-ds`, other flags, and files → opaque.
+  - Byte-set parser returns typed results; any unsupported syntax lowers to opaque.
+    Translation honors host `tr` SET2 padding semantics; delete removes bytes; squeeze
+    collapses runs of SET1 bytes with state carried across line/read boundaries.
+    Preserve bytes/newline state. Mark translate/delete `chunk_safe = true` and
+    squeeze `chunk_safe = false`.
+- **Acceptance:**
+  - Parity tests vs host tr: translation, `-d`, `-s`, short/long SET2, escapes/octals/
+    ranges, CRLF, NUL, binary, empty input, no trailing newline, squeeze across line
+    boundaries; unsupported classes/flags fallback; `tr -s` leading stage explains as
+    serial (no parallel prefix).
+- **Gate:** `just check` + tr parity tests.
+
+### PJ-018 — `sed -n` line-range selector (2 SP)
+
+- **Depends on:** PJ-006, PJ-008
+- **Owner:** orchestrator
+- **Scope:**
+  - Adapter for `sed -n 'Np'` and `sed -n 'N,Mp'` only, with positive integers and
+    `1 <= N <= M`; stdin only. N>M, `$`, regex, substitution, `-e`, `-f`, `-i`, other
+    flags, files → opaque so host `sed` owns those semantics.
+  - Operator counts records from 1 and emits records in the inclusive range with exact
+    bytes/newline state; continues consuming after M while emitting nothing to preserve
+    upstream behavior; stage status 0. Mark `chunk_safe = false`.
+- **Acceptance:**
+  - Parity tests vs host sed: single line, range, N==M, ranges out of bounds, empty
+    input, no trailing newline, binary/CRLF; N>M, substitution, `$`, `-e`, files
+    fallback and still match host behavior.
+- **Gate:** `just check` + sed parity tests.
+
+### PJ-019 — `jq -r` simple path projection (3 SP)
 
 - **Depends on:** PJ-006, PJ-008
 - **Owner:** orchestrator
 - **Scope:**
   - Adapter for `jq -r '.a'`/`'.a.b'` simple ASCII identifier path only; any other
-    flag/filter → opaque.
+    flag/filter → opaque. Mark `chunk_safe = true`.
   - JSONL input: use `simd-json` (with `serde_json`-compatible formatting path as
     needed) to select path value and print matching `jq` 1.7.1 `-r` output for strings,
     numbers, booleans, null, arrays, and objects. Preserve number literal formatting
@@ -310,13 +370,14 @@
     back.
 - **Gate:** `just check` + jq parity tests.
 
-### PJ-017 — `--explain` renderer (2 SP)
+### PJ-020 — `--explain` renderer (2 SP)
 
 - **Depends on:** PJ-005, PJ-006
 - **Owner:** orchestrator (product-designer review)
 - **Scope:**
   - Format grouped plan from IR metadata: pipeline line, stage rows (index, raw command,
-    op kind, tier, fused/barrier/fallback note), summary counts per design.
+    op kind, tier, fused/barrier/fallback note), summary counts per design. Basic
+    renderer; PJ-021 adds the parallel plan line.
   - `--explain` does not execute, does not write JIT cache; exit 0 on valid plan;
     usage/parse fallback still reports `Whole-pipeline fallback`.
   - Renderer in CLI, no formatting in IR. Human-readable and stable for snapshot tests.
@@ -325,13 +386,80 @@
     awk sum, identity cat removed; count formulas verified; no side effects.
 - **Gate:** `just check` + explain snapshot tests.
 
+### PJ-021 — Data-parallel fused chunk executor (3 SP)
+
+- **Depends on:** PJ-003, PJ-007, PJ-008, PJ-010, PJ-011, PJ-012, PJ-017, PJ-019, PJ-020
+- **Owner:** orchestrator (systems-architect review)
+- **Scope:**
+  - `pipejoin-ir`: `InputProfile`, `ParallelPlan`, `ParallelThresholds`, and pure
+    `plan_parallelism`. Eligibility: fully supported pipeline (no opaque runs), jobs > 1,
+    single regular input at or above `PARALLEL_PREFIX_MIN_BYTES` (8 MiB default).
+    Parallel prefix = leading stages with `chunk_safe = true`. Eligible sort stages are
+    listed for PJ-022 with `PARALLEL_SORT_MIN_BYTES` (8 MiB default) on collected bytes.
+    Serial reasons are explicit: small input, streamed input, multiple files, fallback
+    present, jobs=1, or no chunk-safe leading stage. Unknown/missing input metadata
+    resolves to Streamed (serial). Chunk count is capped by available newline breaks;
+    fewer than two chunks runs serial. Thresholds are parameters; defaults are named
+    constants.
+  - `pipejoin-runtime`: probe input metadata into `InputProfile`; split mmap at newline
+    boundaries into `workers × 4` round-robin chunks without splitting a record; each
+    worker builds its own operator chain from immutable specs with private scratch
+    buffers; bounded per-worker `sync_channel` (2 batches of 256 KiB named constants);
+    ordered collector drains chunk indices in order and feeds remaining serial stages
+    with backpressure; stop flag on downstream `Flow::Stop` (head), join workers, no
+    broken-pipe diagnostics; aggregate per-stage status evidence (grep any-match 0/1;
+    only last stage controls pipeline exit); on `jq` parse error, stop chunk at first
+    error and emit earlier chunks + valid prefix only; typed worker/channel errors;
+    thread-spawn failure before output falls back to serial. No new dependencies.
+  - CLI/explain: compute `ParallelPlan` from metadata probe and print
+    `Parallel: enabled (jobs=..., threshold=..., prefix=..., parallel sort=...)` or
+    `Parallel: serial (reason=...)`. `--explain` does not spawn workers or touch cache.
+    Update explain snapshots for the parallel line.
+- **Acceptance:**
+  - Planner unit tests: pure input/output, every serial reason, jobs=1, prefix range per
+    operator, parallel sort eligibility, parameterized thresholds.
+  - Runtime tests with small threshold parameters: chunk boundary at/around newlines,
+    record longer than chunk, serial vs parallel identity for every chunk-safe operator
+    and combined prefixes; bounded channel backpressure; early `head` stop cancels
+    workers silently; grep no-match status aggregated; `jq` malformed JSON at first,
+    middle, and last chunk yields serial stdout/status; typed error propagation;
+    injected spawn failure falls back to serial with identical output; per-worker
+    scratch isolation.
+  - CLI integration: generated ≥8 MiB temp input run with `--jobs 4`, default, and
+    `--jobs 1` gives identical stdout/status and matches host reference; `--jobs 1`
+    explains serial; `--explain` enabled/serial snapshots and no side effects.
+- **Gate:** `just check` + parallel executor tests.
+
+### PJ-022 — Parallel sort merge (3 SP)
+
+- **Depends on:** PJ-013, PJ-021
+- **Owner:** orchestrator
+- **Scope:**
+  - When sort is eligible in a fully supported pipeline, jobs > 1, and collected record
+    bytes reach `PARALLEL_SORT_MIN_BYTES` (8 MiB default), split the collected index
+    range into `workers × 4` ranges, sort ranges in parallel scoped threads with the
+    exact shared serial comparator (bytewise C locale, `-n`, `-r`, host-pinned
+    last-resort tie rules), then k-way merge in order with the same comparator.
+  - `-u` removes records equal under the exact duplicate rule during merge; preserve
+    host newline and final-newline behavior. Below threshold or jobs=1 uses the
+    existing serial sort unchanged. No new dependencies.
+- **Acceptance:**
+  - Differential parity vs host sort and `--jobs 1`: lexical, `-n`, `-nr`, `-r`, `-u`,
+    `-nu`, negative/decimal/leading-whitespace keys, ties, duplicates, no trailing
+    newline, empty and one-record inputs. Randomized seeded fixtures at small test
+    thresholds and ≥8 MiB exercise the parallel path and match byte-for-byte.
+  - Instrumented tests prove below-threshold/jobs=1 take serial path and parallel path
+    is taken above threshold; status 0; explain lists eligible sort stages and
+    threshold.
+- **Gate:** `just check` + parallel sort parity tests.
+
 ---
 
 ## Phase 3 — Hybrid fallback and Tier 2 (12 SP)
 
-### PJ-018 — Hybrid OS-pipe orchestrator and whole fallback (3 SP)
+### PJ-023 — Hybrid OS-pipe orchestrator and whole fallback (3 SP)
 
-- **Depends on:** PJ-004, PJ-006, PJ-008, PJ-017
+- **Depends on:** PJ-004, PJ-006, PJ-008, PJ-020
 - **Owner:** orchestrator (systems-architect review)
 - **Scope:**
   - Partition planned pipeline into supported fused groups and contiguous opaque runs.
@@ -345,11 +473,13 @@
   - Integration tests with real commands (`printf`, `seq`, `tr`, unsupported `sort -k`,
     unknown command, chained multiple opaque runs, opaque at start/middle/end), exit
     codes, SIGPIPE/early head stop, timeout guard (no deadlock), no zombie children.
+  - Fallback pipelines are ineligible for parallel execution: large-input test shows
+    no parallel line/workers and matches serial host reference.
   - Whole fallback tests for `&&`, redirection, `$(...)`, malformed quote; output and
     exit status match direct `sh -c`.
 - **Gate:** `just check` + fallback integration tests.
 
-### PJ-019 — Cranelift numeric kernel compiler (3 SP)
+### PJ-024 — Cranelift numeric kernel compiler (3 SP)
 
 - **Depends on:** PJ-001
 - **Owner:** orchestrator (systems-architect review)
@@ -367,9 +497,9 @@
   - `cargo clippy` clean; documented `unsafe` call boundary.
 - **Gate:** `just check` + JIT unit tests.
 
-### PJ-020 — Content-addressed JIT artifact cache (3 SP)
+### PJ-025 — Content-addressed JIT artifact cache (3 SP)
 
-- **Depends on:** PJ-019
+- **Depends on:** PJ-024
 - **Owner:** orchestrator
 - **Scope:**
   - Cache key = BLAKE3 over normalized kernel IR + target triple + CPU features +
@@ -386,9 +516,9 @@
     cache hit and miss produce equal results.
 - **Gate:** `just check` + cache tests.
 
-### PJ-021 — awk numeric sum via Tier 2 (3 SP)
+### PJ-026 — awk numeric sum via Tier 2 (3 SP)
 
-- **Depends on:** PJ-006, PJ-008, PJ-019, PJ-020
+- **Depends on:** PJ-006, PJ-008, PJ-024, PJ-025
 - **Owner:** orchestrator
 - **Scope:**
   - Adapter recognizes exact `awk '{VAR += $N} END {print VAR}'` (identifier VAR,
@@ -397,68 +527,86 @@
   - Runtime splits default whitespace fields, parses POSIX awk numeric prefix
     (non-numeric/missing → 0), batches f64 values in reusable buffer, calls JIT sum,
     formats via host C `%.6g`/awk OFMT path; emits result + newline at finish.
-  - Explain marks `Tier 2 (Cranelift)`. If JIT compile/cache/init fails, stage becomes
-    opaque and runs host awk through hybrid fallback without failing the pipeline.
+  - Explain marks `Tier 2 (Cranelift)` and serial plan (`chunk_safe = false`, no chunked
+    prefix if it is first) because floating-point reduction order affects byte parity.
+    If JIT compile/cache/init fails, stage becomes opaque and runs host awk through
+    hybrid fallback without failing the pipeline.
 - **Acceptance:**
   - Differential parity vs host awk: integers, decimals, negatives, zero, empty input,
     non-numeric fields, missing fields, multiple spaces/tabs, missing trailing newline;
     matches output bytes and exit status.
   - Fallback test: force JIT failure (test hook) and verify same output via host awk.
-  - `--explain` shows Tier 2; default execution uses cache on second run.
+  - `--explain` shows Tier 2 and serial plan; default execution uses cache on second run.
 - **Gate:** `just check` + awk sum parity/fallback tests.
 
 ---
 
 ## Phase 4 — Verification, launch, and release (12 SP)
 
-### PJ-022 — Differential parity harness and fuzz suite (3 SP)
+### PJ-027 — Differential parity harness and fuzz suite (3 SP)
 
-- **Depends on:** PJ-009 through PJ-016, PJ-018, PJ-021
+- **Depends on:** PJ-009..PJ-023, PJ-026
 - **Owner:** qa-engineer / orchestrator
 - **Scope:**
   - `just parity` runs a deterministic differential suite (public, reproducible) using
     a seeded PRNG: generate random inputs (text, binary, no newline, CRLF, JSONL including
-    invalid, numeric sort fields) and random supported pipelines; run `pj` and the
-    equivalent host shell pipeline with `LC_ALL=C`; compare stdout bytes + exit status.
+    invalid, numeric sort fields, tail/tr/sed edge inputs) and random supported pipelines
+    covering every operator including `tail`, `tr`, `sed -n`, and chunk-safe prefixes;
+    run `pj` and the equivalent host shell pipeline with `LC_ALL=C`; compare stdout
+    bytes + exit status.
+  - For fully supported pipelines run the jobs matrix `--jobs 1`, default, and
+    `--jobs 4`; all runs must match each other and the host reference. Include at least
+    one deterministic fixture at or above the 8 MiB threshold for each chunk-safe prefix
+    family (`grep`, `cut`, `awk` print, `jq -r`, `tr` translate/`-d`) and for parallel
+    sort. Unit/integration tests keep small-threshold coverage.
   - Include fused, partial fallback, whole fallback, Tier 2 sum, edge fixtures, and
-    `--explain` smoke checks. Print seed/pipeline/escaped diff on failure. Configurable
-    case count via env; default modest for `just verify`, larger for `just parity-full`.
+    `--explain` smoke checks with `Parallel: enabled` and each `Parallel: serial`
+    reason. Print seed/pipeline/input/escaped diff on failure. Configurable case count
+    via env; default modest for `just verify`, larger for `just parity-full`.
   - Add `just verify` (check + parity smoke + build); update CI to run parity smoke and
     install/pin jq 1.7.1.
 - **Acceptance:**
   - `just verify` passes locally and in CI on macOS + Linux; deliberate operator bug
-    fails the suite; harness is documented in README/design; no network dependency.
+    fails the suite; harness is documented in README/design; no network dependency;
+    repeated runs give identical results and the jobs matrix is covered.
 - **Gate:** `just verify` + suite deterministic across repeated runs.
 
-### PJ-023 — Benchmarks, fixture generator, and demo command (2 SP)
+### PJ-028 — Benchmarks, fixture generator, and demo command (2 SP)
 
-- **Depends on:** PJ-010, PJ-012, PJ-014, PJ-016, PJ-021
+- **Depends on:** PJ-010, PJ-012, PJ-014, PJ-017, PJ-019, PJ-021, PJ-022, PJ-026
 - **Owner:** orchestrator / qa-engineer
 - **Scope:**
   - `scripts/bench.sh` (or Rust helper) generates deterministic `access.log` and
     `events.jsonl` fixtures under `target/fixtures/` (never committed), runs canonical
-    pipelines via `pj` and `/bin/sh -c` with `LC_ALL=C`, verifies identical stdout,
-    measures median wall time, prints hardware/OS, run count, ms, and speedup.
-  - `just bench` builds release then runs it; `just demo` prints `--explain`, runs the
-    demo pipeline, prints measured speedup. Include a small 1 MiB cold-start check.
+    pipelines via `pj` (default jobs and `--jobs 1`) and `/bin/sh -c` with `LC_ALL=C`,
+    verifies all stdout outputs are identical, measures median wall time, and prints
+    hardware/OS, core count, effective jobs, run count, ms, shell speedup, and parallel
+    scaling (serial ms / parallel ms).
+  - `just bench` builds release then runs it; `just demo` prints `--explain` (including
+    the `Parallel` line), runs the demo pipeline, and prints measured speedups. Include
+    a 1 MiB cold-start check (below parallel threshold, so it measures serial startup).
 - **Acceptance:**
-  - Output parity assertion hard-fails on mismatch.
+  - Output parity assertion hard-fails if shell, serial `pj`, and default-jobs `pj`
+    differ.
   - Benchmark script runs from clean clone with only Rust + just + standard shell
     tools; no `hyperfine` dependency.
-  - Measured numbers recorded for README draft; no hardcoded performance claims.
+  - Measured numbers recorded for README draft, including serial and parallel runs;
+    no hardcoded performance or scaling claims.
 - **Gate:** `just check` + `just bench` run verified on local macOS; CI smoke for script
   fixture/parity (short mode).
 
-### PJ-024 — README, launch narrative, install script (2 SP)
+### PJ-029 — README, launch narrative, install script (2 SP)
 
-- **Depends on:** PJ-003, PJ-023
+- **Depends on:** PJ-003, PJ-028
 - **Owner:** developer-writer / orchestrator
 - **Scope:**
   - README: one-sentence pitch, 60-second demo with copy-paste commands and real
-    `--explain` output, install via release script, supported command/flags table,
-    fallback contract, parity target and platform formatting note, actual benchmark
-    table + reproduction commands, architecture link, contributing pointer, honest
-    limitations/roadmap, license.
+    `--explain` output (including `Parallel` line), install via release script,
+    supported command/flags table (including `tail`, `tr`, `sed -n`), fallback
+    contract, parity target and platform formatting note, `--jobs` and parallel
+    eligibility/threshold/serial-fallback rules, agent/subagent workflow examples,
+    actual benchmark table with serial vs parallel scaling and reproduction commands,
+    architecture link, contributing pointer, honest limitations/roadmap, license.
   - `scripts/install.sh`: detect OS/arch, download matching GitHub Release tarball +
     checksum, verify SHA-256, install `pj` to `${PJ_INSTALL_DIR:-$HOME/.local/bin}`,
     print PATH guidance; test with a local fake release layout.
@@ -469,9 +617,9 @@
     claims; install script verifies checksum and fails cleanly on bad hash/missing asset.
 - **Gate:** `just check` + README commands verified + install script test.
 
-### PJ-025 — Homebrew tap and cargo install verification (2 SP)
+### PJ-030 — Homebrew tap and cargo install verification (2 SP)
 
-- **Depends on:** PJ-002, PJ-024
+- **Depends on:** PJ-002, PJ-029
 - **Owner:** orchestrator
 - **Scope:**
   - Add a Homebrew formula (tap repo `cyrusradfar/homebrew-tap` or in-repo formula per
@@ -487,9 +635,9 @@
     commands; tap creation recorded in checkpoint.
 - **Gate:** `just check` + brew install smoke (public go-ahead required).
 
-### PJ-026 — Release v0.1.0 checkpoint and launch package (3 SP)
+### PJ-031 — Release v0.1.0 checkpoint and launch package (3 SP)
 
-- **Depends on:** PJ-001 through PJ-025
+- **Depends on:** PJ-001 through PJ-030
 - **Owner:** orchestrator (user go-ahead required)
 - **Scope:**
   - Run full `just verify`, `just bench`, CI green on release commit, artifact smoke on
@@ -497,9 +645,13 @@
   - Write `docs/checkpoint/v0.1.0.md` with date (`date '+%Y-%m-%d'`), commit, what
     landed, verification, measured numbers, known issues. Bump version to 0.1.0; tag
     `v0.1.0`; push; create GitHub Release with 4 artifacts + checksums.
-  - `docs/launch/v0.1.0-hn.md`: title, URL, first comment draft, demo commands,
-    benchmark table, FAQ/limitations (C locale, in-memory sort, unsupported flags
-    fall back, Tier 2 scope, repo just went public), and a final checklist.
+  - `docs/launch/v0.1.0-hn.md`: title, URL, first comment draft, demo commands
+    (including `--explain` and `--jobs`), benchmark table with serial/parallel numbers,
+    FAQ/limitations (C locale, in-memory and parallel sort, parallel eligibility:
+    fully supported pipeline + single large regular input ≥ 8 MiB, serial fallback for
+    small/streamed/fallback inputs, `awk` sum stays serial, unsupported flags fall
+    back, Tier 2 scope, agent command table, repo just went public), and a final
+    checklist.
   - **Public visibility switch and Homebrew tap creation require explicit user
     confirmation before execution.**
 - **Acceptance:**

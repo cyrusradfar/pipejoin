@@ -6,7 +6,7 @@ OpenCode loads this file automatically. This repo is OpenCode-only — there is 
 
 **Pipejoin** (`pj`) is a single-binary Rust CLI that parses a Unix pipeline and executes a fused, zero-copy native program, with no external compiler toolchain. Read `docs/init-vision.md` (ADR-0001) before any design or code work — it is the source of truth for architecture, constraints, and success criteria.
 
-Current state: design-only (`docs/init-vision.md`). No Cargo workspace, justfile, or CI exists yet. Do not assume paths or commands that have not landed; the first planning cycle defines the workspace toolchain and records it here.
+Current state: launch MVP planned (`docs/design/launch-mvp.md`, `docs/tickets/launch-mvp.md`, `docs/tickets/launch-mvp-burndown.md`; 31 tickets, 73 SP, awaiting design sign-off). No Cargo workspace, justfile, or CI exists yet. Do not assume paths or commands that have not landed; PJ-001/PJ-002 create and verify them and then record the toolchain here.
 
 ## Non-negotiable product constraints
 
@@ -16,7 +16,7 @@ Current state: design-only (`docs/init-vision.md`). No Cargo workspace, justfile
 - **No external compilers:** never require `gcc`, `clang`, LLVM, or FTLC at build, install, or runtime.
 - **Byte-for-byte parity:** stdout bytes, exit codes, empty inputs, missing trailing newlines, and binary-safe bytes must match GNU/BSD coreutils and `jq`. Any discrepancy is a P0 bug. Differential fuzzing is required for every supported operator; fixed examples alone are not proof.
 - **Extensibility:** a new command = parser adapter + operator/lowering trait; a new optimization = independent IR-to-IR pass. Do not edit the core fusion loop to add a utility.
-- **Observability:** `pj --explain` must report fused stages, forks/pipe copies eliminated, selected tier, and fallback boundaries.
+- **Observability:** `pj --explain` must report fused stages, forks/pipe copies eliminated, selected tier, parallel plan (prefix/sort or serial reason), and fallback boundaries.
 
 ## Code standards (enforced)
 
