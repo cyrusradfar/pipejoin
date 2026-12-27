@@ -6,7 +6,7 @@ OpenCode loads this file automatically. This repo is OpenCode-only — there is 
 
 **Pipejoin** (`pj`) is a single-binary Rust CLI that parses a Unix pipeline and executes a fused, zero-copy native program, with no external compiler toolchain. Read `docs/init-vision.md` (ADR-0001) before any design or code work — it is the source of truth for architecture, constraints, and success criteria.
 
-Current state: launch MVP approved 2026-12-26 (`docs/design/launch-mvp.md`, `docs/tickets/launch-mvp.md`, `docs/tickets/launch-mvp-burndown.md`; 35 tickets, 84 SP, execution in progress). Six-crate Cargo workspace, `justfile`, lint baseline, and complexity gate exist (PJ-001); CI/tooling details are recorded below as they land.
+Current state: launch MVP complete — v0.1.0 released 2026-12-27 (`docs/checkpoint/v0.1.0.md`; `docs/design/launch-mvp.md`, `docs/tickets/launch-mvp.md`, `docs/tickets/launch-mvp-burndown.md`; 35 tickets, 84 SP, all Done). Six-crate Cargo workspace, `justfile`, lint baseline, complexity gate, CI, release workflow, install script, and in-repo Homebrew formula (`Formula/pipejoin.rb`) exist. The launch post is deferred to the user's personal website; no `docs/launch/v0.1.0-hn.md` is in this repo.
 
 ## Toolchain (verified 2026-12-26)
 
@@ -65,5 +65,6 @@ A **structural blocker** is a fact only the user can resolve: missing/unauthenti
 - `docs/init-vision.md` — vision, architecture, success criteria (source of truth)
 - `docs/process/` — local SUPER / SPIRALS / workflow doctrine
 - `docs/design/`, `docs/tickets/`, `docs/checkpoint/` — designs, tickets + burndowns, release records
+- `Formula/pipejoin.rb` — in-repo Homebrew formula using published release tarballs and SHA-256 values (update URLs/hashes with each release)
 - `.opencode/command/` — the orchestration slash commands
 - Workspace crates as listed above once created; do not invent crate boundaries outside the plan.

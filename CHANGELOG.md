@@ -24,6 +24,7 @@ Launch MVP.
 - Pinned checksum-verified upstream corpus lane (`just parity-full`) fetching GNU coreutils 9.5, GNU grep 3.11, GNU awk 5.3.1, jq 1.7.1, and selected JSONTestSuite fixtures into gitignored `target/corpus/`, with documented adaptation rules and skip lists in `docs/parity-corpus.md`.
 - Deterministic benchmark fixture generator, `scripts/bench.sh`, `just bench`, `just demo`, and recorded local measurements in `docs/benchmarks.md`.
 - `scripts/install.sh` release installer with OS/arch detection, SHA-256 verification, `pj-sh`/`pj-bash` symlink creation, and no rc-file edits.
+- In-repo Homebrew formula (`Formula/pipejoin.rb`) for macOS arm64/x86_64 and Linux arm64/x86_64 release tarballs, installing `pj` plus `pj-sh`/`pj-bash` symlinks.
 - CI on macOS and Linux installing pinned jq 1.7.1 and zsh/bash >= 4/fish, running `just verify` with required shell tests and bench smoke.
 
 ### Fixed
