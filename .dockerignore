@@ -1,0 +1,11 @@
+.git
+target
+docs
+benchmarks/results
+benchmarks/exports
+benchmarks/README.md
+Formula
+README.md
+CHANGELOG.md
+LICENSE-APACHE
+LICENSE-MIT

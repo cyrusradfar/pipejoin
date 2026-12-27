@@ -1616,6 +1616,8 @@ fn build_context(
     let os = uname_field("-s");
     let kernel = uname_field("-r");
     let arch = uname_field("-m");
+    let emulated = env::var("PJ_SUITE_EMULATED").is_ok_and(|value| value == "1");
+    let platform = env::var("PJ_SUITE_PLATFORM").unwrap_or_else(|_| arch.clone());
     let run_kind = if cfg.smoke {
         "smoke".to_owned()
     } else {
@@ -1689,8 +1691,8 @@ fn build_context(
         os,
         kernel,
         arch,
-        platform: uname_field("-m"),
-        emulated: false,
+        platform,
+        emulated,
         cpu_model: common::host_cpu(),
         logical_cpus,
         effective_jobs,

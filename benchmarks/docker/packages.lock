@@ -1,0 +1,16 @@
+# Pinned Ubuntu 24.04 apt snapshot and exact direct package versions for the
+# benchmark-suite runtime image (benchmarks/docker/Dockerfile).
+SNAPSHOT_URL=https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/
+SNAPSHOT_DATE=2026-12-27
+base-files=13ubuntu10.5
+ca-certificates=20261130ubuntu0.24.04.1
+coreutils=9.4-3ubuntu6.3
+dash=0.5.12-6ubuntu5
+gawk=1:5.2.1-2ubuntu0.1
+grep=3.11-4build1
+gzip=1.12-1ubuntu3.2
+libc-bin=2.39-0ubuntu8.14
+libc6=2.39-0ubuntu8.14
+locales=2.39-0ubuntu8.14
+sed=4.9-2ubuntu0.24.04.1
+tar=1.35+dfsg-3ubuntu0.5
