@@ -20,7 +20,7 @@ Pipejoin exists to eliminate pipeline execution overhead while preserving the si
 
 ## 2. Vision
 
-Pipejoin is an open-source, single-binary CLI optimizer that parses a Unix pipeline upfront and dynamically executes a fused, zero-copy native program—without requiring FTLC or any external compiler toolchain.
+Pipejoin is a source-available, single-binary CLI optimizer that parses a Unix pipeline upfront and dynamically executes a fused, zero-copy native program—without requiring FTLC or any external compiler toolchain.
 
 Pipejoin is designed to be:
 
@@ -57,7 +57,7 @@ Pipejoin decouples pipeline parsing from execution through a typed Intermediate 
 
 
 
-### 3.3 Composable, Open-Source-First Architecture
+### 3.3 Composable, Source-Available-First Architecture
 
 To ensure the codebase scales with community contributions, Pipejoin enforces strict separation of concerns via a Cargo workspace with narrow, trait-driven boundaries:
 
@@ -110,7 +110,7 @@ Pipejoin is considered successful when it consistently satisfies the following m
 * **Single-command install:** Available as a standalone static binary via Homebrew, Cargo, and direct release downloads with zero system prerequisites.
 * **Progressive opt-in:** Usable explicitly (`pj '<pipeline>'`) on day one, with optional lightweight shell hooks (`zsh`, `bash`, `fish`) for transparent pre-compilation without forcing a shell replacement.
 
-### 4.5 Sustainable Open-Source Ergonomics
+### 4.5 Sustainable Source-Available Ergonomics
 
 * **Low barrier to contribution:** A first-time contributor can implement a new utility flag, streaming operator, or IR pass in a single isolated module while staying under the complexity threshold of 10.
 * **High signal CI:** Formatting, strict Clippy checks, complexity caps, unit tests, and differential tests run fast and deterministically on every pull request.
@@ -131,7 +131,7 @@ Pipejoin is considered successful when it consistently satisfies the following m
 ### Positive
 
 * Eliminating external compilers removes the largest barrier to developer adoption and guarantees predictable cold-start performance.
-* Enforcing a complexity ceiling below 10 via Clippy keeps the codebase legible, reviewable, and approachable for open-source contributors.
+* Enforcing a complexity ceiling below 10 via Clippy keeps the codebase legible, reviewable, and approachable for contributors.
 * Hybrid OS-pipe fallback enables incremental coverage of Unix tools without breaking real-world workflows.
 
 ### Trade-Offs & Risks

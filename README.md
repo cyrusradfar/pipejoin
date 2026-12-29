@@ -250,7 +250,7 @@ The host-native reference is the target. On macOS this is BSD/coreutils-compatib
 | `sed` | `sed -n 'Np'` or `sed -n 'N,Mp'` (stdin; 1-based inclusive line range, `1 <= N <= M`) | 1 | `N > M`, substitution, regex, `$`, file args, other flags |
 | anything else | n/a | fallback | run through OS pipes (`/bin/sh -c` or host shell in hybrid) |
 
-Literal-safe `grep` pattern rule without `-F`: the pattern is fused as a literal only when it contains none of `. [ \ * ^ $` and does not start with `-`. All other patterns go to host `grep` for regex semantics.
+Literal-safe `grep` pattern rule without `-F`: the pattern is fused as a literal only when it contains none of `. [ ] \ * ^ $` and does not start with `-`. All other patterns go to host `grep` for regex semantics.
 
 ### Fallback contract
 

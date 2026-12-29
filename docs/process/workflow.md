@@ -80,7 +80,7 @@ the user.
 - One atomic commit; subject names the ticket
 - Burndown updated (status, lint, tests, commit SHA)
 
-Once the workspace and `justfile` land, prefer `just check` / `just test` / `just lint`
+Once the workspace and `justfile` land, prefer `just check` / `just test` / `just clippy`
 recipes over raw toolchain calls, and update these gates if the recipes differ.
 
 ### Release gates (`/orchestrate-release`)
