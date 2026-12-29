@@ -67,7 +67,10 @@ jobs:
             "$bin" --version
           fi
       - name: Package
-        run: ./scripts/package-release.sh "${{ matrix.target }}" "target/${{ matrix.target }}/release/pj" "0.1.0" dist
+        run: |
+          version=$(awk -F'"' '/^\[workspace\.package\]/{s=1; next} s && /^version =/{print $2; exit}' Cargo.toml)
+          test -n "$version"
+          ./scripts/package-release.sh "${{ matrix.target }}" "target/${{ matrix.target }}/release/pj" "$version" dist
       - uses: actions/upload-artifact@v4
         with:
           name: pipejoin-${{ matrix.target }}

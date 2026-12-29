@@ -3,7 +3,7 @@
 # Installs pj plus pj-sh/pj-bash symlinks and prints next steps; never edits rc files.
 set -eu
 
-version=${PJ_VERSION:-0.1.0}
+version=${PJ_VERSION:-0.1.1}
 install_dir=${PJ_INSTALL_DIR:-$HOME/.local/bin}
 release_base=${PJ_RELEASE_BASE_URL:-https://github.com/cyrusradfar/pipejoin/releases/download/v${version}}
 release_base=${release_base%/}

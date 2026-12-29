@@ -46,7 +46,7 @@ fn build_fake_release(root: &Path) -> PathBuf {
     let output = Command::new(&script)
         .arg(host_target())
         .arg(env!("CARGO_BIN_EXE_pj"))
-        .arg("0.1.0")
+        .arg(env!("CARGO_PKG_VERSION"))
         .arg(&release)
         .current_dir(repo_root())
         .output()
@@ -67,7 +67,7 @@ fn run_install(root: &Path, release_base: &str, install_dir: &Path) -> Output {
         .arg(&script)
         .env("HOME", &home)
         .env("PJ_INSTALL_DIR", install_dir)
-        .env("PJ_VERSION", "0.1.0")
+        .env("PJ_VERSION", env!("CARGO_PKG_VERSION"))
         .env("PJ_RELEASE_BASE_URL", release_base)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
@@ -117,8 +117,9 @@ fn assert_rc_markers_unchanged(home: &Path) {
 }
 
 fn assert_install_messages(stdout: &str) {
+    let installed = format!("Installed pj {}", env!("CARGO_PKG_VERSION"));
     for needle in [
-        "Installed pj 0.1.0",
+        installed.as_str(),
         "pj-sh",
         "pj-bash",
         "pj init zsh",
@@ -149,7 +150,10 @@ fn assert_installed_version(pj: &Path) {
         .env("LC_ALL", "C")
         .output()
         .expect("version");
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "pj 0.1.0");
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        format!("pj {}", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 fn assert_pj_file_executable(pj: &Path) {
@@ -254,4 +258,15 @@ fn install_script_fails_cleanly_on_bad_hash_and_missing_asset() {
     assert!(!missing_install.join("pj").exists());
     assert_rc_markers_unchanged(&root.join("home"));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn install_script_default_version_matches_package_version() {
+    let script =
+        std::fs::read_to_string(repo_root().join("scripts/install.sh")).expect("read install.sh");
+    let expected = format!("version=${{PJ_VERSION:-{}}}", env!("CARGO_PKG_VERSION"));
+    assert!(
+        script.lines().any(|line| line.trim() == expected),
+        "install.sh default version must match package version"
+    );
 }

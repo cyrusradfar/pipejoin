@@ -823,7 +823,8 @@ fn explicit_pj_dispatch_is_unaffected_by_disable_and_argv0() {
     std::fs::create_dir_all(&cache).expect("cache");
     let version = run_str_args(&pj_path(), &["--version"], &cache, &[], None);
     assert_eq!(code(&version), 0);
-    assert!(String::from_utf8_lossy(&version.stdout).starts_with("pj 0.1.0"));
+    let version_prefix = format!("pj {}", env!("CARGO_PKG_VERSION"));
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with(&version_prefix));
 
     let input = write_file(&dir, "input.txt", b"foo line\nbar line\n");
     let pipeline = format!("cat {} | grep foo", shell_quote(&input));

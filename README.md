@@ -94,12 +94,18 @@ Parallel: enabled (jobs=4, prefix=stages 2-3, parallel_sort=stages 4,6, threshol
 curl -fsSL https://raw.githubusercontent.com/cyrusradfar/pipejoin/main/scripts/install.sh | sh
 ```
 
-The script detects macOS/Linux and arm64/x86_64, downloads the matching `pipejoin-0.1.0-<target>.tar.gz` and its `.sha256` from the GitHub Release, verifies SHA-256, installs `pj` to `${PJ_INSTALL_DIR:-$HOME/.local/bin}`, and creates `pj-sh` and `pj-bash` symlinks to `pj`. It never edits rc files. It prints the PATH and activation next steps.
+The script detects macOS/Linux and arm64/x86_64, downloads the matching `pipejoin-0.1.1-<target>.tar.gz` and its `.sha256` from the GitHub Release, verifies SHA-256, installs `pj` to `${PJ_INSTALL_DIR:-$HOME/.local/bin}`, and creates `pj-sh` and `pj-bash` symlinks to `pj`. It never edits rc files. It prints the PATH and activation next steps.
+
+If `~/.local/bin` is not in `PATH`, add it before using `pj` or the shell hook:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
 
 Environment overrides:
 
 - `PJ_INSTALL_DIR` target directory (default `$HOME/.local/bin`).
-- `PJ_VERSION` release version (default `0.1.0`).
+- `PJ_VERSION` release version (default `0.1.1`).
 - `PJ_RELEASE_BASE_URL` release download base URL (default `https://github.com/cyrusradfar/pipejoin/releases/download/v$PJ_VERSION`). A `file://` URL to a local fake release layout is also supported for offline testing.
 
 ### Homebrew (in-repo formula)
@@ -145,7 +151,7 @@ eval "$(pj init bash)"
 pj init fish | source
 ```
 
-`pj init` prints hook code only. It never edits rc files. Hooks install only in interactive shells with line editing. On macOS `/bin/bash` 3.2 the bash hook prints one startup diagnostic and does not bind; use a newer bash (for example Homebrew bash) or the wrappers.
+`pj init` prints hook code only. It never edits rc files. Hooks install only in interactive shells with line editing. On macOS `/bin/bash` 3.2 the bash hook prints one startup diagnostic and does not bind; use a newer bash (for example Homebrew bash) or the wrappers. Hooks fuse only inside the C/POSIX locale envelope; add `export LC_ALL=C` to the shell startup file to enable fused routing, otherwise the hook runs the host shell unchanged.
 
 On Enter, hooks:
 
@@ -369,7 +375,7 @@ Pipejoin is source-available under the MIT + NO CLAUDE license (MITNC-1.0), and 
 - `jq -r` streams stay serial. `sort` is in-memory for v0.1; external sort is a roadmap item.
 - Tier 2 v0.1 has one `awk` numeric-sum form with a running `f64` accumulator; more Tier 2 expressions are roadmap items. On Linux, Tier 2 `awk` formatting targets GNU awk; hosts whose `awk` is mawk may differ for extreme integral values and inf/nan.
 - Interactive hooks support zsh 5.x, bash >= 4.0, and fish. macOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`; absolute `/bin/sh` invocations and multi-command scripts are not intercepted. Hooks and installers never edit rc files.
-- The in-repo Homebrew formula, cargo install from git, and v0.1.0 release artifacts are verified at launch. crates.io publication is post-MVP.
+- The in-repo Homebrew formula, cargo install from git, and v0.1.1 release artifacts are verified at launch. crates.io publication is post-MVP.
 
 ## License
 

@@ -443,7 +443,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pipejoin-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "pipejoin-ir",
@@ -455,14 +455,14 @@ dependencies = [
 
 [[package]]
 name = "pipejoin-ir"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "pipejoin-jit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "cranelift",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "pipejoin-ops"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "memchr",
  "pipejoin-ir",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "pipejoin-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "memchr",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "pipejoin-syntax"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "proc-macro2"

@@ -2,7 +2,7 @@
 
 All notable changes to Pipejoin are recorded here.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-29
 
 ### Added
 
@@ -17,10 +17,13 @@ All notable changes to Pipejoin are recorded here.
 
 ### Changed
 
-- Project license: replaced `LICENSE-MIT` with the canonical MIT + NO CLAUDE license (MITNC-1.0, SPDX `LicenseRef-MITNC-1.0`). Removed the Apache-2.0 alternate license because it would permit Excluded Parties to use the Work. Updated Cargo metadata, README, Homebrew formula, release packaging, and Docker ignore references.
+- Project license: replaced `LICENSE-MIT` with the canonical MIT + NO CLAUDE license (MITNC-1.0, SPDX `LicenseRef-MITNC-1.0`). Removed the Apache-2.0 alternate license because it would permit Excluded Parties to use the Work. Updated Cargo metadata, README, Homebrew formula, release packaging, and Docker ignore references; README/AGENTS/missions now describe the project as source-available.
+- Release packaging derives the artifact version from workspace `Cargo.toml` instead of hardcoding `0.1.0`; the install script default, README install docs, and version tests track the package version.
 
 ### Fixed
 
+- README install steps now call out adding `~/.local/bin` to `PATH`, and the interactive hook section states that fused routing requires the C/POSIX locale (`LC_ALL=C`).
+- Install-script tests derive the expected version from package metadata and assert the installer default matches, preventing version drift.
 - `pj --help` now lists options and exit codes and no longer prints a circular `Try 'pj --help'.` line. `pj init --help` and `pj shell-eligible --help` print subcommand usage and exit 0.
 - `--` now keeps a following `-h` as the pipeline argument instead of triggering help.
 - README and design now describe host-pinned Linux Tier 2 `awk` formatting (GNU awk `%.0f` for integral finite values and `+inf`/`-inf`/`+nan`/`-nan` for non-finite values).
