@@ -83,6 +83,7 @@ pub struct JqOp {
     serialized: Vec<u8>,
     last_status: i32,
     parse_failed: bool,
+    stream_start: bool,
 }
 
 impl JqOp {
@@ -95,7 +96,25 @@ impl JqOp {
             serialized: Vec::new(),
             last_status: 0,
             parse_failed: false,
+            stream_start: true,
         }
+    }
+
+    fn wait_for_stream_start(&mut self, eof: bool) -> bool {
+        const BOM: &[u8] = b"\xef\xbb\xbf";
+        if !self.stream_start {
+            return false;
+        }
+        if self.buffer.starts_with(BOM) {
+            self.buffer.drain(..BOM.len());
+            self.stream_start = false;
+            return false;
+        }
+        if !eof && BOM.starts_with(&self.buffer) {
+            return true;
+        }
+        self.stream_start = false;
+        false
     }
 
     fn mark_parse_error(&mut self) {
@@ -124,6 +143,9 @@ impl JqOp {
     fn process(&mut self, eof: bool, out: &mut dyn Emit) -> Result<(), OperatorError> {
         if self.parse_failed {
             self.buffer.clear();
+            return Ok(());
+        }
+        if self.wait_for_stream_start(eof) {
             return Ok(());
         }
         let mut consumed = 0;
@@ -197,6 +219,63 @@ impl Operator for JqOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct CollectEmit(Vec<u8>);
+
+    impl Emit for CollectEmit {
+        fn emit(&mut self, record: Record<'_>) -> Result<(), OperatorError> {
+            self.0.extend_from_slice(record.bytes);
+            if record.terminated {
+                self.0.push(b'\n');
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stream_start_bom_handles_split_chunks_and_bom_only_input() {
+        let mut op = JqOp::new(vec!["a".to_owned()]);
+        let mut out = CollectEmit(Vec::new());
+        let flow = op
+            .push(
+                Record {
+                    bytes: b"\xef",
+                    terminated: false,
+                },
+                &mut out,
+            )
+            .expect("push 1");
+        assert_eq!(flow, Flow::Continue);
+        let flow = op
+            .push(
+                Record {
+                    bytes: b"\xbb\xbf{\"a\":1}",
+                    terminated: true,
+                },
+                &mut out,
+            )
+            .expect("push 2");
+        assert_eq!(flow, Flow::Continue);
+        op.finish(&mut out).expect("finish");
+        assert_eq!(out.0, b"1\n");
+        assert_eq!(op.status(), 0);
+
+        let mut only = JqOp::new(vec!["a".to_owned()]);
+        let mut only_out = CollectEmit(Vec::new());
+        for byte in b"\xef\xbb\xbf" {
+            only.push(
+                Record {
+                    bytes: std::slice::from_ref(byte),
+                    terminated: false,
+                },
+                &mut only_out,
+            )
+            .expect("push bom only");
+        }
+        only.finish(&mut only_out).expect("finish bom only");
+        assert!(only_out.0.is_empty());
+        assert_eq!(only.status(), 0);
+    }
 
     #[test]
     fn filter_parser_accepts_simple_ascii_paths() {

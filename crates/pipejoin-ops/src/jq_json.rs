@@ -55,10 +55,24 @@ impl DepthCounter {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct JqExtensions {
+    large_number: bool,
+    lone_surrogate: bool,
+    invalid_utf8: bool,
+}
+
+impl JqExtensions {
+    fn any(self) -> bool {
+        self.large_number || self.lone_surrogate || self.invalid_utf8
+    }
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
-    jq_extension: bool,
+    extensions: JqExtensions,
+    large_number_spans: Vec<(usize, usize)>,
     depth: DepthCounter,
 }
 
@@ -104,12 +118,194 @@ fn append_char(out: &mut Vec<u8>, code: u32) -> Result<(), ()> {
     Ok(())
 }
 
+const REPLACEMENT_CHAR: char = '\u{fffd}';
+
+fn is_continuation(byte: u8) -> bool {
+    (0x80..=0xBF).contains(&byte)
+}
+
+fn push_replacement(out: &mut String, next: usize) -> (usize, bool) {
+    out.push(REPLACEMENT_CHAR);
+    (next, true)
+}
+
+fn decode_two(raw: &[u8], index: usize, out: &mut String) -> (usize, bool) {
+    if raw.len() - index < 2 {
+        return push_replacement(out, raw.len());
+    }
+    let lead = raw[index];
+    let first = raw[index + 1];
+    if !is_continuation(first) {
+        return push_replacement(out, index + 1);
+    }
+    let code = (u32::from(lead & 0x1F) << 6) | u32::from(first & 0x3F);
+    let Some(ch) = char::from_u32(code) else {
+        return push_replacement(out, index + 2);
+    };
+    out.push(ch);
+    (index + 2, false)
+}
+
+fn decode_three(raw: &[u8], index: usize, out: &mut String) -> (usize, bool) {
+    if raw.len() - index < 3 {
+        return push_replacement(out, raw.len());
+    }
+    let lead = raw[index];
+    let first = raw[index + 1];
+    if !is_continuation(first) {
+        return push_replacement(out, index + 1);
+    }
+    let second = raw[index + 2];
+    if !is_continuation(second) {
+        return push_replacement(out, index + 2);
+    }
+    if (lead == 0xE0 && first < 0xA0) || (lead == 0xED && first > 0x9F) {
+        return push_replacement(out, index + 3);
+    }
+    let code =
+        (u32::from(lead & 0x0F) << 12) | (u32::from(first & 0x3F) << 6) | u32::from(second & 0x3F);
+    let Some(ch) = char::from_u32(code) else {
+        return push_replacement(out, index + 3);
+    };
+    out.push(ch);
+    (index + 3, false)
+}
+
+fn decode_four(raw: &[u8], index: usize, out: &mut String) -> (usize, bool) {
+    if raw.len() - index < 4 {
+        return push_replacement(out, raw.len());
+    }
+    let lead = raw[index];
+    let first = raw[index + 1];
+    if !is_continuation(first) {
+        return push_replacement(out, index + 1);
+    }
+    let second = raw[index + 2];
+    if !is_continuation(second) {
+        return push_replacement(out, index + 2);
+    }
+    let third = raw[index + 3];
+    if !is_continuation(third) {
+        return push_replacement(out, index + 3);
+    }
+    if (lead == 0xF0 && first < 0x90) || (lead == 0xF4 && first > 0x8F) {
+        return push_replacement(out, index + 4);
+    }
+    let code = (u32::from(lead & 0x07) << 18)
+        | (u32::from(first & 0x3F) << 12)
+        | (u32::from(second & 0x3F) << 6)
+        | u32::from(third & 0x3F);
+    let Some(ch) = char::from_u32(code) else {
+        return push_replacement(out, index + 4);
+    };
+    out.push(ch);
+    (index + 4, false)
+}
+
+/// Decode raw string bytes with host jq 1.7.1's invalid UTF-8 replacement rules.
+fn decode_jq_utf8(raw: &[u8]) -> (String, bool) {
+    let mut out = String::new();
+    let mut index = 0;
+    let mut invalid = false;
+    while index < raw.len() {
+        let byte = raw[index];
+        let (next, bad) = match byte {
+            0x00..=0x7F => {
+                out.push(char::from(byte));
+                (index + 1, false)
+            }
+            0xC2..=0xDF => decode_two(raw, index, &mut out),
+            0xE0..=0xEF => decode_three(raw, index, &mut out),
+            0xF0..=0xF4 => decode_four(raw, index, &mut out),
+            _ => push_replacement(&mut out, index + 1),
+        };
+        invalid |= bad;
+        index = next;
+    }
+    (out, invalid)
+}
+
+fn hex4_at(bytes: &[u8], start: usize) -> Option<u16> {
+    let slice = bytes.get(start..start + 4)?;
+    let mut value = 0_u16;
+    for &byte in slice {
+        value = (value << 4) | hex_value(byte)?;
+    }
+    Some(value)
+}
+
+fn is_low_surrogate_escape(bytes: &[u8], index: usize) -> bool {
+    if bytes.get(index) != Some(&b'\\') || bytes.get(index + 1) != Some(&b'u') {
+        return false;
+    }
+    hex4_at(bytes, index + 2).is_some_and(|value| (0xDC00..=0xDFFF).contains(&value))
+}
+
+fn sanitize_lone_surrogates(bytes: &mut [u8]) {
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'\\' {
+            index += 1;
+            continue;
+        }
+        if bytes.get(index + 1) != Some(&b'u') {
+            index += 2;
+            continue;
+        }
+        let Some(value) = hex4_at(bytes, index + 2) else {
+            index += 2;
+            continue;
+        };
+        if (0xD800..=0xDBFF).contains(&value) {
+            index += 6;
+            if is_low_surrogate_escape(bytes, index) {
+                index += 6;
+            }
+            continue;
+        }
+        if (0xDC00..=0xDFFF).contains(&value) && index + 6 <= bytes.len() {
+            bytes[index + 2..index + 6].copy_from_slice(b"fffd");
+        }
+        index += 6;
+    }
+}
+
+fn sanitize_number_spans(bytes: &mut [u8], spans: &[(usize, usize)]) {
+    for &(start, end) in spans {
+        if start < end && end <= bytes.len() {
+            bytes[start] = b'0';
+            for byte in &mut bytes[start + 1..end] {
+                *byte = b' ';
+            }
+        }
+    }
+}
+
+fn sanitize_for_simd(slice: &[u8], parser: &Parser<'_>) -> Vec<u8> {
+    let mut bytes = slice.to_vec();
+    if parser.extensions.invalid_utf8 {
+        for byte in &mut bytes {
+            if *byte >= 0x80 {
+                *byte = b'?';
+            }
+        }
+    }
+    if parser.extensions.lone_surrogate {
+        sanitize_lone_surrogates(&mut bytes);
+    }
+    if parser.extensions.large_number {
+        sanitize_number_spans(&mut bytes, &parser.large_number_spans);
+    }
+    bytes
+}
+
 impl<'a> Parser<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
             pos: 0,
-            jq_extension: false,
+            extensions: JqExtensions::default(),
+            large_number_spans: Vec::new(),
             depth: DepthCounter::new(),
         }
     }
@@ -161,7 +357,7 @@ impl<'a> Parser<'a> {
                 append_char(out, code)
             }
             0xDC00..=0xDFFF => {
-                self.jq_extension = true;
+                self.extensions.lone_surrogate = true;
                 append_char(out, 0xFFFD)
             }
             _ => append_char(out, u32::from(first)),
@@ -195,7 +391,11 @@ impl<'a> Parser<'a> {
                 byte => out.push(byte),
             }
         }
-        String::from_utf8(out).map_err(|_| ())
+        let (text, invalid) = decode_jq_utf8(&out);
+        if invalid {
+            self.extensions.invalid_utf8 = true;
+        }
+        Ok(text)
     }
 
     fn scan_digits(&mut self) -> usize {
@@ -237,9 +437,12 @@ impl<'a> Parser<'a> {
                 return Err(());
             }
         }
-        let raw = self.bytes[start..self.pos].to_vec();
-        self.jq_extension |= number_outside_simd_range(&raw);
-        Ok(JValue::Number(raw))
+        let raw = &self.bytes[start..self.pos];
+        if number_outside_simd_range(raw) {
+            self.extensions.large_number = true;
+            self.large_number_spans.push((start, self.pos));
+        }
+        Ok(JValue::Number(raw.to_vec()))
     }
 
     fn parse_literal(&mut self, text: &[u8], value: JValue) -> Result<JValue, ()> {
@@ -343,7 +546,7 @@ fn validate_simd_json(slice: &[u8]) -> bool {
     simd_json::to_tape(&mut copy).is_ok()
 }
 
-/// Parse one strict JSON value, validated with `simd-json`.
+/// Parse one strict JSON value, validated with `simd-json` plus jq extensions.
 pub(crate) fn parse_json(slice: &[u8]) -> Result<JValue, ()> {
     let simd_ok = validate_simd_json(slice);
     let mut parser = Parser::new(slice);
@@ -352,7 +555,14 @@ pub(crate) fn parse_json(slice: &[u8]) -> Result<JValue, ()> {
     if parser.pos != slice.len() {
         return Err(());
     }
-    if simd_ok || parser.jq_extension {
+    if simd_ok {
+        return Ok(value);
+    }
+    if !parser.extensions.any() {
+        return Err(());
+    }
+    let sanitized = sanitize_for_simd(slice, &parser);
+    if validate_simd_json(&sanitized) {
         Ok(value)
     } else {
         Err(())
@@ -791,6 +1001,47 @@ mod tests {
             Ok(JValue::String("\u{fffd}".to_owned()))
         );
         assert!(parse_json(br#""\ud800""#).is_err());
+    }
+
+    #[test]
+    fn invalid_utf8_decoder_matches_host_jq_vectors() {
+        let replacement = "\u{fffd}";
+        let cases: &[(&[u8], &str)] = &[
+            (b"\xff", replacement),
+            (b"\xe2\x82", replacement),
+            (b"\xc0\xaf", "\u{fffd}\u{fffd}"),
+            (b"\xf0\x9f\x41", replacement),
+            (b"\xf0\x9f\x41\x42", "\u{fffd}AB"),
+            (b"\xf0\x80\x80\x80", replacement),
+            (b"\xed\xa0\x80", replacement),
+            (b"\xe0\x80\x80", replacement),
+            (b"\xf0\xc3\xa9", replacement),
+            ("é😀".as_bytes(), "é😀"),
+        ];
+        for (raw, expected) in cases {
+            let (decoded, invalid) = decode_jq_utf8(raw);
+            assert_eq!(decoded, *expected, "raw {raw:?}");
+            assert_eq!(invalid, *raw != "é😀".as_bytes());
+        }
+        assert_eq!(
+            parse_json(b"{\"a\":\"\xff\"}"),
+            Ok(JValue::Object(vec![(
+                "a".to_owned(),
+                JValue::String(replacement.to_owned())
+            )]))
+        );
+    }
+
+    #[test]
+    fn malformed_documents_with_extensions_still_reject() {
+        for bad in [
+            b"{\"a\":\"\xff\",}".as_slice(),
+            b"{\"a\":\"\\udc00\",}".as_slice(),
+            b"{\"a\":1e309,}".as_slice(),
+            b"{\"a\":\"\xff\" \"b\":1}".as_slice(),
+        ] {
+            assert!(parse_json(bad).is_err(), "raw {bad:?}");
+        }
     }
 
     #[test]

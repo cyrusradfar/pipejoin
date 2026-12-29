@@ -1180,6 +1180,53 @@ mod tests {
     }
 
     #[test]
+    fn jq_bom_and_invalid_utf8_match_host_jq() {
+        let bom_cases: &[&[u8]] = &[
+            b"\xef\xbb\xbf{\"a\":1}\n",
+            b"\xef\xbb\xbf",
+            b"\xef\xbb\xbf\n",
+            b"\xef\xbb\xbf  {\"a\":1}\n",
+            b" \xef\xbb\xbf{\"a\":1}\n",
+            b"\xef\xbb\xbf\xef\xbb\xbf{\"a\":1}\n",
+            b"{\"a\":1}\n\xef\xbb\xbf{\"a\":2}\n",
+            b"{\"a\":\"\xef\xbb\xbf\"}\n",
+            b"\xef\xbb\xbf{\"a\":1}{\"a\":2}\n",
+        ];
+        for input in bom_cases {
+            assert_parity("jq -r '.a'", input);
+        }
+        let vectors: &[&[u8]] = &[
+            b"\xff",
+            b"\xe2\x82",
+            b"\xc0\xaf",
+            b"\xf0\x9f\x41",
+            b"\xf0\x9f\x41\x42",
+            b"\xf0\x80\x80\x80",
+            b"\xed\xa0\x80",
+            b"\xe0\x80\x80",
+            "é😀".as_bytes(),
+            b"\xf0\xc3\xa9",
+            b"\xf0\xc3\xa9\x41",
+            b"\xff\xc2",
+            b"\x80\x80",
+        ];
+        for raw in vectors {
+            let mut input = b"{\"a\":\"".to_vec();
+            input.extend_from_slice(raw);
+            input.extend_from_slice(b"\"}\n");
+            assert_parity("jq -r '.a'", &input);
+        }
+        assert_parity("jq -r '.a'", b"{\"\xff\":1}\n");
+        for input in [
+            b"{\"a\":\"\xff\",}".as_slice(),
+            b"{\"a\":\"\\udc00\",}".as_slice(),
+            b"{\"a\":1e309,}".as_slice(),
+        ] {
+            assert_parity("jq -r '.a'", input);
+        }
+    }
+
+    #[test]
     fn jq_parse_errors_match_host_stdout_and_status() {
         let cases: &[(&str, &[u8])] = &[
             ("jq -r '.a'", b"{\"a\":}\n"),
