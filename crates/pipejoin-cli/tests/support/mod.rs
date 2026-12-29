@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Shared integration-test helpers: bounded process execution with process-group cleanup.
 
 use std::io::{Read, Write as _};
@@ -45,6 +46,31 @@ fn spawn_reader(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
         let _ = pipe.read_to_end(&mut data);
         data
     })
+}
+
+/// Run a command with the listed fds closed in the child before exec.
+pub fn run_bounded_closing_fds(
+    command: &mut Command,
+    timeout: Duration,
+    close_fds: &[i32],
+) -> BoundedOutput {
+    let mut packed = [-1_i32; 3];
+    for (slot, fd) in close_fds.iter().take(packed.len()).enumerate() {
+        packed[slot] = *fd;
+    }
+    // SAFETY: `pre_exec` runs in the forked child before exec and only calls the
+    // async-signal-safe `close(2)` on descriptor numbers copied into a stack array.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in packed {
+                if fd >= 0 {
+                    let _ = libc::close(fd);
+                }
+            }
+            Ok(())
+        });
+    }
+    run_bounded(command, timeout)
 }
 
 /// Run a command with piped stdout/stderr and kill its process group on timeout.

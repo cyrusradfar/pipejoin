@@ -2,6 +2,7 @@
 
 mod engine;
 mod error;
+mod fd;
 mod hybrid;
 mod input;
 mod output;
@@ -11,12 +12,13 @@ mod tier2;
 
 pub use engine::{FusedChain, RunOutcome, execute_chain};
 pub use error::RuntimeError;
+pub use fd::{StdioState, prepare_standard_fds, standard_stdio_state};
 pub use hybrid::{execute_hybrid, execute_supported_run};
 pub use input::{
     Input, InputProbe, Record, STREAM_CHUNK_BYTES, ScanFlow, lines_in_slice, probe_input,
     probe_input_for_plan, scan_slice,
 };
-pub use output::OutputWriter;
+pub use output::{OutputWriter, ProcessStdout};
 pub use parallel::{PREFIX_BATCH_BYTES, PREFIX_CHANNEL_BATCHES, PipelineOutcome, execute_planned};
 pub use tier2::jit_sum_available;
 

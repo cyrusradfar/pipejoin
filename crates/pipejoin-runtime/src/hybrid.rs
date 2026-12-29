@@ -10,7 +10,7 @@ use pipejoin_ops::{Emit, OperatorError, build_operator};
 use crate::engine::{FusedChain, RunOutcome, execute_chain};
 use crate::error::RuntimeError;
 use crate::input::{Input, STREAM_CHUNK_BYTES, ScanFlow};
-use crate::output::OutputWriter;
+use crate::output::{OutputWriter, ProcessStdout};
 
 /// Grace period for upstream opaque children after a downstream stop or error.
 const STOPPED_CHILD_GRACE: Duration = Duration::from_millis(250);
@@ -145,7 +145,7 @@ struct ThreadResult {
 
 enum Sink {
     Pipe(OutputWriter<ChildStdin>),
-    Stdout(OutputWriter<std::io::Stdout>),
+    Stdout(OutputWriter<ProcessStdout>),
 }
 
 enum Job {
@@ -217,7 +217,7 @@ fn component_sink(
         };
         return Ok(Sink::Pipe(OutputWriter::new(stdin)));
     }
-    Ok(Sink::Stdout(OutputWriter::new(std::io::stdout())))
+    Ok(Sink::Stdout(OutputWriter::new(ProcessStdout)))
 }
 
 fn prepare_jobs(

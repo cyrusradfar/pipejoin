@@ -20,6 +20,7 @@ pub use shell::eligible_stage_commands;
 /// CLI parsing; all other names keep normal `pj` dispatch.
 #[must_use]
 pub fn run_argv(argv0: &OsStr, args: &[OsString]) -> i32 {
+    let _ = pipejoin_runtime::prepare_standard_fds();
     match wrapper::wrapper_from_argv0(argv0) {
         Some(kind) => wrapper::run_wrapper(kind, args),
         None => run(args),

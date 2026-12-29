@@ -1,11 +1,34 @@
 //! Buffered output writer with explicit flush errors.
 
-use std::io::Write;
+use std::io::{self, Write};
 
 use crate::RuntimeError;
+use crate::fd::standard_stdio_state;
 
 /// Default output buffer size.
 pub const OUTPUT_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Process stdout that returns `EBADF` when fd 1 was originally closed.
+///
+/// Errors surface only when bytes are actually written or flushed, so empty
+/// fused output keeps exit status 0 while nonempty output fails like a host tool.
+pub struct ProcessStdout;
+
+impl Write for ProcessStdout {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if standard_stdio_state().stdout_closed() {
+            return Err(io::Error::from_raw_os_error(libc::EBADF));
+        }
+        io::stdout().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if standard_stdio_state().stdout_closed() {
+            return Err(io::Error::from_raw_os_error(libc::EBADF));
+        }
+        io::stdout().flush()
+    }
+}
 
 /// Buffered writer with reusable storage.
 pub struct OutputWriter<W: Write> {

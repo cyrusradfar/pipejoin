@@ -4,9 +4,10 @@ use std::ffi::{OsStr, OsString};
 
 use std::process::Command;
 
-use pipejoin_ir::PlanItem;
+use pipejoin_ir::{PlanItem, Source};
 use pipejoin_runtime::{
-    Input, OutputWriter, RuntimeError, execute_hybrid, execute_planned, jit_sum_available,
+    Input, OutputWriter, ProcessStdout, RuntimeError, execute_hybrid, execute_planned,
+    jit_sum_available, standard_stdio_state,
 };
 
 /// Maximum worker count accepted by `--jobs`.
@@ -356,7 +357,7 @@ fn execute_supported_plan(
     jobs: usize,
 ) -> Result<i32, RuntimeError> {
     let mut input = Input::open(&planned.ir.source)?;
-    let mut sink = OutputWriter::new(std::io::stdout());
+    let mut sink = OutputWriter::new(ProcessStdout);
     let executed = execute_planned(
         &planned.ir,
         &planned.profile,
@@ -411,6 +412,9 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
     }
     let mut planned = crate::explain::plan_pipeline(pipeline, jobs);
     if planned.ir.is_whole_fallback() {
+        return run_shell_pipeline(pipeline);
+    }
+    if standard_stdio_state().stdin_closed() && matches!(planned.ir.source, Source::Stdin) {
         return run_shell_pipeline(pipeline);
     }
     if crate::explain::has_awk_sum(&planned.ir) && !jit_sum_available() {
@@ -469,6 +473,7 @@ fn run_init(shell: &str) -> i32 {
 /// Parse arguments and return a process exit code.
 #[must_use]
 pub fn run(args: &[OsString]) -> i32 {
+    let _ = pipejoin_runtime::prepare_standard_fds();
     match parse_args(args) {
         Ok(options) => run_action(&options),
         Err(error) => {

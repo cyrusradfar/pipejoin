@@ -97,6 +97,7 @@ fn exec_host_shell(kind: WrapperKind, args: &[OsString]) -> i32 {
 /// Run in wrapper mode: route eligible exact `-c` pipelines through pj, else
 /// replace this process with the absolute host shell and original arguments.
 pub fn run_wrapper(kind: WrapperKind, args: &[OsString]) -> i32 {
+    let _ = pipejoin_runtime::prepare_standard_fds();
     let env = |key: &str| std::env::var_os(key);
     if let Some(pipeline) = route_pipeline(kind, args, &env) {
         return crate::cli::run_pipeline(&pipeline, false, None);
