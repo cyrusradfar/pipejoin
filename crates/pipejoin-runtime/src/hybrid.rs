@@ -8,7 +8,7 @@ use pipejoin_ir::{PipelineIr, PlanItem, Source, StageOp};
 use pipejoin_ops::{Emit, OperatorError, build_operator};
 
 use crate::engine::{FusedChain, RunOutcome, execute_chain};
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, StageDiagnostic};
 use crate::input::{Input, STREAM_CHUNK_BYTES, ScanFlow};
 use crate::output::{OutputWriter, ProcessStdout};
 
@@ -156,12 +156,14 @@ struct ThreadResult {
 }
 
 /// Outcome of executing a pipeline with opaque runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridOutcome {
     /// Final pipeline status from the last component.
     pub status: i32,
     /// Whether a supported component hit EPIPE on pj's own stdout.
     pub broken_pipe: bool,
+    /// Stage diagnostics from supported components for CLI stderr printing.
+    pub diagnostics: Vec<StageDiagnostic>,
 }
 
 enum Sink {
@@ -403,12 +405,49 @@ fn wait_children(slots: &mut ChildSlots, stop_index: Option<usize>) -> Vec<Optio
     statuses
 }
 
+fn supported_stage_offsets(components: &[Component]) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(components.len());
+    let mut supported = 0;
+    for component in components {
+        offsets.push(supported);
+        if let Component::Supported(ops) = component {
+            supported += ops.len();
+        }
+    }
+    offsets
+}
+
+fn collect_component_diagnostics(
+    outcome: &RunOutcome,
+    offset: usize,
+    diagnostics: &mut Vec<StageDiagnostic>,
+) {
+    diagnostics.extend(
+        outcome
+            .diagnostics
+            .iter()
+            .map(|diagnostic| StageDiagnostic {
+                stage: diagnostic.stage + offset,
+                status: diagnostic.status,
+                message: diagnostic.message.clone(),
+            }),
+    );
+}
+
+struct HybridCollected {
+    statuses: Vec<Option<i32>>,
+    broken_pipe: bool,
+    diagnostics: Vec<StageDiagnostic>,
+}
+
 fn collect_results(
     results: Vec<ThreadResult>,
     mut statuses: Vec<Option<i32>>,
-) -> Result<(Vec<Option<i32>>, bool), RuntimeError> {
+    stage_offsets: &[usize],
+) -> Result<HybridCollected, RuntimeError> {
     let mut error = None;
     let mut stdout_broken_pipe = false;
+    let mut diagnostics = Vec::new();
     for result in results {
         stdout_broken_pipe |= result.stdout_broken_pipe;
         match result.outcome {
@@ -416,6 +455,11 @@ fn collect_results(
                 if result.component_index < statuses.len() {
                     statuses[result.component_index] = Some(outcome.exit_status());
                 }
+                let offset = stage_offsets
+                    .get(result.component_index)
+                    .copied()
+                    .unwrap_or(0);
+                collect_component_diagnostics(&outcome, offset, &mut diagnostics);
             }
             Ok(None) => {}
             Err(failure) => {
@@ -427,7 +471,11 @@ fn collect_results(
     }
     match error {
         Some(failure) => Err(failure),
-        None => Ok((statuses, stdout_broken_pipe)),
+        None => Ok(HybridCollected {
+            statuses,
+            broken_pipe: stdout_broken_pipe,
+            diagnostics,
+        }),
     }
 }
 
@@ -460,11 +508,17 @@ pub fn execute_hybrid(ir: &PipelineIr) -> Result<HybridOutcome, RuntimeError> {
     if let Some(error) = spawn_error {
         return Err(error);
     }
-    let (statuses, broken_pipe) = collect_results(results, statuses)?;
-    let status = statuses.last().and_then(|status| *status).unwrap_or(0);
+    let stage_offsets = supported_stage_offsets(&components);
+    let collected = collect_results(results, statuses, &stage_offsets)?;
+    let status = collected
+        .statuses
+        .last()
+        .and_then(|status| *status)
+        .unwrap_or(0);
     Ok(HybridOutcome {
         status,
-        broken_pipe,
+        broken_pipe: collected.broken_pipe,
+        diagnostics: collected.diagnostics,
     })
 }
 
@@ -497,6 +551,33 @@ mod tests {
         assert_eq!(components.len(), 2);
         assert!(matches!(&components[0], Component::Supported(ops) if ops.len() == 3));
         assert!(matches!(&components[1], Component::Opaque(raw) if raw.contains("sed")));
+    }
+
+    #[test]
+    fn hybrid_outcome_carries_supported_component_diagnostics() {
+        let data = b"{\"a\":1}\n{\"a\":}\n";
+        let dir = std::env::temp_dir().join(format!("pj-hybrid-diag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("in.jsonl");
+        std::fs::write(&path, data).expect("write fixture");
+        let profile = InputProfile::SingleRegular {
+            size_bytes: data.len() as u64,
+            nul_free: true,
+        };
+        let pipeline = format!("cat '{}' | sed 's/^/ /' | jq -r '.a'", path.display());
+        let ir = planned(&pipeline, &profile);
+        let outcome = execute_hybrid(&ir).expect("hybrid");
+        assert_eq!(outcome.status, 5);
+        assert!(!outcome.broken_pipe);
+        assert_eq!(outcome.diagnostics.len(), 1);
+        assert_eq!(outcome.diagnostics[0].stage, 1);
+        assert_eq!(outcome.diagnostics[0].status, 5);
+        assert!(
+            outcome.diagnostics[0]
+                .message
+                .starts_with("jq: parse error")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

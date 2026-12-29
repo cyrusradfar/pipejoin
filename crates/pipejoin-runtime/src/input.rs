@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use pipejoin_ir::{InputProfile, Source};
 
 use crate::RuntimeError;
+use crate::error::os_error_text;
 
 /// Default streaming read chunk size.
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -129,7 +130,11 @@ impl StreamInput {
                     return Ok(true);
                 }
                 Err(error) => {
-                    eprintln!("cat: {}: {error}", diagnostics_path(&path));
+                    eprintln!(
+                        "cat: {}: {}",
+                        diagnostics_path(&path),
+                        os_error_text(&error)
+                    );
                     self.status = 1;
                 }
             }

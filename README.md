@@ -321,7 +321,7 @@ just bench-suite-export --check
 
 ## Parity validation
 
-The reference is the live host `/bin/sh -c '<pipeline>'` oracle under `LC_ALL=C` on the same raw input bytes. Comparison is stdout bytes plus exit status only; stderr is diagnostic. No pj-generated golden files are used.
+The reference is the live host `/bin/sh -c '<pipeline>'` oracle under `LC_ALL=C` on the same raw input bytes. Comparison is stdout bytes plus exit status only; stderr is diagnostic-only and not byte-parity guaranteed. No pj-generated golden files are used.
 
 - Every differential case runs with both regular-file input and pipe (streamed stdin) input.
 - Random inputs cover text, binary/NUL, invalid UTF-8, CRLF, missing trailing newline, long lines, empty input, multiple files, JSON value streams (JSONL, concatenated, pretty-printed, malformed), numeric sort fields, and tail/tr/sed edge inputs.

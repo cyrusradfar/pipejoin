@@ -4,7 +4,7 @@ use pipejoin_ir::{ProjectSpec, StageOp};
 
 use crate::adapter::{CommandAdapter, CommandParse};
 use crate::jq_json::{find_value_end, is_whitespace, parse_json, render_result, select_path};
-use crate::operator::{Emit, Flow, Operator, OperatorError, Record};
+use crate::operator::{Emit, Flow, Operator, OperatorDiagnostic, OperatorError, Record};
 
 /// Exact `jq` adapter for `jq -r '.a'` and `jq -r '.a.b'`.
 pub struct JqAdapter;
@@ -76,6 +76,9 @@ fn emit_output(bytes: &[u8], out: &mut dyn Emit) -> Result<(), OperatorError> {
     Ok(())
 }
 
+const JQ_ERROR_STATUS: i32 = 5;
+const JQ_PARSE_ERROR_MESSAGE: &str = "jq: parse error: invalid JSON input";
+
 /// Serial streaming `jq -r` path operator.
 pub struct JqOp {
     path: Vec<String>,
@@ -84,6 +87,7 @@ pub struct JqOp {
     last_status: i32,
     parse_failed: bool,
     stream_start: bool,
+    diagnostics: Vec<OperatorDiagnostic>,
 }
 
 impl JqOp {
@@ -97,6 +101,7 @@ impl JqOp {
             last_status: 0,
             parse_failed: false,
             stream_start: true,
+            diagnostics: Vec::new(),
         }
     }
 
@@ -117,16 +122,29 @@ impl JqOp {
         false
     }
 
+    fn push_diagnostic(&mut self, status: i32, message: String) {
+        self.diagnostics
+            .push(OperatorDiagnostic { status, message });
+    }
+
     fn mark_parse_error(&mut self) {
+        if !self.parse_failed {
+            self.push_diagnostic(JQ_ERROR_STATUS, JQ_PARSE_ERROR_MESSAGE.to_owned());
+        }
         self.parse_failed = true;
-        self.last_status = 5;
+        self.last_status = JQ_ERROR_STATUS;
         self.buffer.clear();
+    }
+
+    fn path_error_message(&self) -> String {
+        format!("jq: error: Cannot index path \".{}\"", self.path.join("."))
     }
 
     fn evaluate(&mut self, raw: &[u8], out: &mut dyn Emit) -> Result<(), EvalError> {
         let value = parse_json(raw).map_err(|()| EvalError::Parse)?;
         let Ok(selected) = select_path(value, &self.path) else {
-            self.last_status = 5;
+            self.last_status = JQ_ERROR_STATUS;
+            self.push_diagnostic(JQ_ERROR_STATUS, self.path_error_message());
             return Err(EvalError::Runtime);
         };
         let mut serialized = std::mem::take(&mut self.serialized);
@@ -214,6 +232,10 @@ impl Operator for JqOp {
     fn status(&self) -> i32 {
         self.last_status
     }
+
+    fn diagnostics(&self) -> Vec<OperatorDiagnostic> {
+        self.diagnostics.clone()
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +297,47 @@ mod tests {
         only.finish(&mut only_out).expect("finish bom only");
         assert!(only_out.0.is_empty());
         assert_eq!(only.status(), 0);
+    }
+
+    #[test]
+    fn jq_reports_parse_diagnostic() {
+        let mut op = JqOp::new(vec!["a".to_owned()]);
+        let mut out = CollectEmit(Vec::new());
+        op.push(
+            Record {
+                bytes: b"{\"a\":}",
+                terminated: true,
+            },
+            &mut out,
+        )
+        .expect("push malformed");
+        op.finish(&mut out).expect("finish malformed");
+        assert_eq!(op.status(), 5);
+        let diagnostics = op.diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].status, 5);
+        assert!(diagnostics[0].message.starts_with("jq: parse error"));
+    }
+
+    #[test]
+    fn jq_reports_path_diagnostic() {
+        let mut op = JqOp::new(vec!["a".to_owned()]);
+        let mut out = CollectEmit(Vec::new());
+        op.push(
+            Record {
+                bytes: b"5",
+                terminated: true,
+            },
+            &mut out,
+        )
+        .expect("push number");
+        op.finish(&mut out).expect("finish number");
+        assert_eq!(op.status(), 5);
+        let diagnostics = op.diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].status, 5);
+        assert!(diagnostics[0].message.starts_with("jq: error"));
+        assert!(diagnostics[0].message.contains("Cannot index"));
     }
 
     #[test]

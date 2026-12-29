@@ -308,6 +308,81 @@ fn serial_jq_after_parallel_prefix_preserves_stdout_and_status() {
     assert_eq!(parallel.stage_statuses, vec![0, 5]);
 }
 
+fn assert_jq_diagnostics(
+    outcome: &PipelineOutcome,
+    count: usize,
+    stage: usize,
+    starts_with: &str,
+    contains: Option<&str>,
+) {
+    assert_eq!(outcome.diagnostics.len(), count);
+    for diagnostic in &outcome.diagnostics {
+        assert_eq!(diagnostic.stage, stage);
+        assert_eq!(diagnostic.status, 5);
+        assert!(diagnostic.message.starts_with(starts_with));
+        if let Some(needle) = contains {
+            assert!(diagnostic.message.contains(needle));
+        }
+    }
+}
+
+fn run_jobs_matrix_with_diagnostics(
+    pipeline: &str,
+    data: &[u8],
+    expected_stdout: &[u8],
+    expected_status: i32,
+) -> (PipelineOutcome, PipelineOutcome) {
+    let (serial_out, serial) = run_pipeline(pipeline, data, 1);
+    let (parallel_out, parallel) = run_pipeline(pipeline, data, 4);
+    let (host_out, host_status) = run_host(pipeline, data);
+    assert_eq!(serial_out, expected_stdout);
+    assert_eq!(parallel_out, serial_out);
+    assert_eq!(parallel_out, host_out);
+    assert_eq!(parallel.exit_status(), expected_status);
+    assert_eq!(serial.exit_status(), host_status);
+    (serial, parallel)
+}
+
+#[test]
+fn jq_diagnostics_propagate_through_serial_chain_jobs_matrix() {
+    let parse_data = b"{\"a\":1}\n{\"a\":2}\n{\"a\":}\n{\"a\":4}\n{\"a\":5}\n{\"a\":6}\n";
+    let parse_pipeline = "grep -a a | jq -r '.a'";
+    let (serial, parallel) =
+        run_jobs_matrix_with_diagnostics(parse_pipeline, parse_data, b"1\n2\n", 5);
+    assert!(parallel.used_parallel_prefix);
+    assert_eq!(serial.stage_statuses, vec![0, 5]);
+    assert_eq!(parallel.stage_statuses, vec![0, 5]);
+    assert_jq_diagnostics(&serial, 1, 2, "jq: parse error", None);
+    assert_jq_diagnostics(&parallel, 1, 2, "jq: parse error", None);
+    assert_eq!(parallel.diagnostics, serial.diagnostics);
+
+    let path_data = b"5\n6\n5\n6\n";
+    let path_pipeline = "grep -a -v zzz | jq -r '.a'";
+    let (serial, parallel) = run_jobs_matrix_with_diagnostics(path_pipeline, path_data, b"", 5);
+    assert!(parallel.used_parallel_prefix);
+    assert_eq!(parallel.diagnostics, serial.diagnostics);
+    assert_jq_diagnostics(&parallel, 4, 2, "jq: error", Some("Cannot index"));
+}
+
+#[test]
+fn jq_diagnostics_propagate_after_parallel_sort() {
+    let parse_data = b"{\"a\":1}\n{\"a\":2}\n{\"a\":}\n{\"a\":4}\n";
+    let parse_pipeline = "sort | jq -r '.a'";
+    let (serial, parallel) =
+        run_jobs_matrix_with_diagnostics(parse_pipeline, parse_data, b"1\n2\n4\n", 5);
+    assert!(!serial.used_parallel_sort);
+    assert!(parallel.used_parallel_sort);
+    assert_eq!(parallel.diagnostics, serial.diagnostics);
+    assert_jq_diagnostics(&parallel, 1, 2, "jq: parse error", None);
+
+    let path_data = b"6\n5\n";
+    let path_pipeline = "sort | jq -r '.a'";
+    let (serial, parallel) = run_jobs_matrix_with_diagnostics(path_pipeline, path_data, b"", 5);
+    assert!(parallel.used_parallel_sort);
+    assert_eq!(parallel.diagnostics, serial.diagnostics);
+    assert_jq_diagnostics(&parallel, 2, 2, "jq: error", Some("Cannot index"));
+}
+
 #[test]
 fn grep_no_match_status_aggregates_and_last_stage_controls_exit() {
     let no_match: &[u8] = b"one\ntwo\nthree\nfour\nfive\nsix\n";

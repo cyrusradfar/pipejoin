@@ -6,8 +6,8 @@ use std::process::Command;
 
 use pipejoin_ir::{PlanItem, Source};
 use pipejoin_runtime::{
-    Input, OutputWriter, ProcessStdout, RuntimeError, SIGPIPE_EXIT_STATUS, execute_hybrid,
-    execute_planned, jit_sum_available, standard_stdio_state,
+    Input, OutputWriter, ProcessStdout, RuntimeError, SIGPIPE_EXIT_STATUS, StageDiagnostic,
+    execute_hybrid, execute_planned, jit_sum_available, standard_stdio_state,
 };
 
 const NON_C_LOCALE_DETAIL: &str = "non-C locale; hint: export LC_ALL=C to fuse";
@@ -343,10 +343,22 @@ fn run_shell_pipeline(pipeline: &str) -> i32 {
     }
 }
 
+fn print_diagnostics(diagnostics: &[StageDiagnostic]) {
+    for diagnostic in diagnostics {
+        eprintln!("{}", diagnostic.message);
+    }
+}
+
 fn execute_fallback_plan(ir: &pipejoin_ir::PipelineIr, pipeline: &str) -> i32 {
     match execute_hybrid(ir) {
-        Ok(outcome) if outcome.broken_pipe => SIGPIPE_EXIT_STATUS,
-        Ok(outcome) => outcome.status,
+        Ok(outcome) => {
+            print_diagnostics(&outcome.diagnostics);
+            if outcome.broken_pipe {
+                SIGPIPE_EXIT_STATUS
+            } else {
+                outcome.status
+            }
+        }
         Err(RuntimeError::NonRegularInput) => run_shell_pipeline(pipeline),
         Err(error) => {
             eprintln!("pj: {error}");
@@ -370,12 +382,17 @@ fn execute_supported_plan(
         &mut sink,
     );
     match executed {
-        Ok(outcome) if outcome.broken_pipe => Ok(SIGPIPE_EXIT_STATUS),
-        Ok(outcome) => match sink.finish() {
-            Ok(_) => Ok(outcome.exit_status()),
-            Err(error) if error.is_broken_pipe() => Ok(SIGPIPE_EXIT_STATUS),
-            Err(error) => Err(error),
-        },
+        Ok(outcome) => {
+            print_diagnostics(&outcome.diagnostics);
+            if outcome.broken_pipe {
+                return Ok(SIGPIPE_EXIT_STATUS);
+            }
+            match sink.finish() {
+                Ok(_) => Ok(outcome.exit_status()),
+                Err(error) if error.is_broken_pipe() => Ok(SIGPIPE_EXIT_STATUS),
+                Err(error) => Err(error),
+            }
+        }
         Err(error) if error.is_broken_pipe() => Ok(SIGPIPE_EXIT_STATUS),
         Err(error) => Err(error),
     }

@@ -11,7 +11,7 @@ mod parallel_sort;
 mod tier2;
 
 pub use engine::{FusedChain, RunOutcome, execute_chain};
-pub use error::{RuntimeError, SIGPIPE_EXIT_STATUS};
+pub use error::{RuntimeError, SIGPIPE_EXIT_STATUS, StageDiagnostic};
 pub use fd::{StdioState, prepare_standard_fds, standard_stdio_state};
 pub use hybrid::{HybridOutcome, execute_hybrid, execute_supported_run};
 pub use input::{

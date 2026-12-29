@@ -2,9 +2,10 @@
 
 use std::io::Write;
 
-use pipejoin_ops::{Emit, Flow, Operator, OperatorError, Record};
+use pipejoin_ops::{Emit, Flow, Operator, OperatorDiagnostic, OperatorError, Record};
 
 use crate::RuntimeError;
+use crate::error::StageDiagnostic;
 use crate::input::{Input, STREAM_CHUNK_BYTES, ScanFlow};
 use crate::output::OutputWriter;
 
@@ -186,6 +187,34 @@ impl FusedChain {
     pub fn stage_statuses(&self) -> Vec<i32> {
         self.ops.iter().map(|op| op.status()).collect()
     }
+
+    /// Stage diagnostics in pipeline order with 1-based stage attribution.
+    #[must_use]
+    pub fn stage_diagnostics(&self) -> Vec<StageDiagnostic> {
+        self.stage_diagnostics_with_offset(0)
+    }
+
+    /// Stage diagnostics with an added stage offset for chained execution.
+    #[must_use]
+    pub fn stage_diagnostics_with_offset(&self, offset: usize) -> Vec<StageDiagnostic> {
+        self.ops
+            .iter()
+            .enumerate()
+            .flat_map(|(index, op)| {
+                op.diagnostics()
+                    .into_iter()
+                    .map(move |diagnostic| map_stage_diagnostic(offset + index + 1, diagnostic))
+            })
+            .collect()
+    }
+}
+
+fn map_stage_diagnostic(stage: usize, diagnostic: OperatorDiagnostic) -> StageDiagnostic {
+    StageDiagnostic {
+        stage,
+        status: diagnostic.status,
+        message: diagnostic.message,
+    }
 }
 
 /// Outcome of driving a fused chain from an input.
@@ -195,6 +224,8 @@ pub struct RunOutcome {
     pub source_status: i32,
     /// Per-stage status evidence in pipeline order.
     pub stage_statuses: Vec<i32>,
+    /// Stage diagnostics in pipeline order.
+    pub diagnostics: Vec<StageDiagnostic>,
     /// Whether early stop or broken pipe ended input scanning.
     pub stopped: bool,
     /// Whether a broken pipe was treated as normal termination.
@@ -245,6 +276,7 @@ pub fn execute_chain(
     Ok(RunOutcome {
         source_status: input.source_status(),
         stage_statuses: chain.stage_statuses(),
+        diagnostics: chain.stage_diagnostics(),
         stopped: broken_pipe || chain.stop_requested(),
         broken_pipe,
     })

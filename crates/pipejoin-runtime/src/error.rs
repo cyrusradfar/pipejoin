@@ -1,13 +1,36 @@
-//! Runtime error types.
+//! Runtime error types and stage diagnostics.
 
 /// Exit status reported for a broken pipe on pj's own stdout (`128 + SIGPIPE`).
 pub const SIGPIPE_EXIT_STATUS: i32 = 141;
+
+/// Suffix appended by Rust's `std::io::Error` display for raw OS errors.
+const OS_ERROR_SUFFIX: &str = " (os error ";
+
+/// Diagnostic reported by a pipeline stage for the CLI to print once to stderr.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageDiagnostic {
+    /// 1-based stage index in pipeline/plan order.
+    pub stage: usize,
+    /// Stage status associated with the diagnostic (for example jq rc 5).
+    pub status: i32,
+    /// Diagnostic message printed once to stderr.
+    pub message: String,
+}
+
+/// Format an OS I/O error using its OS message text without Rust's `(os error N)` suffix.
+pub(crate) fn os_error_text(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    match text.rfind(OS_ERROR_SUFFIX) {
+        Some(index) if text.ends_with(')') => text[..index].to_owned(),
+        _ => text,
+    }
+}
 
 /// Runtime failure.
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
     /// OS I/O error.
-    #[error("I/O error: {0}")]
+    #[error("I/O error: {}", os_error_text(.0))]
     Io(#[from] std::io::Error),
     /// Operator failure with stage index.
     #[error("operator failure at stage {stage}: {message}")]

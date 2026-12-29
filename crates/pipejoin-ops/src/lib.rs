@@ -22,7 +22,7 @@ mod wc;
 
 pub use adapter::{CommandAdapter, CommandParse, CommandRegistry};
 pub use build::build_pipeline;
-pub use operator::{Emit, Flow, Operator, OperatorError, Record};
+pub use operator::{Emit, Flow, Operator, OperatorDiagnostic, OperatorError, Record};
 pub use operator_build::build_operator;
 pub use sort::{SortRecord, compare_numeric, compare_sort, compare_sort_primary, sort_records};
 

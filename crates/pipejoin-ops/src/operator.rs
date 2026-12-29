@@ -24,6 +24,15 @@ pub trait Emit {
     fn emit(&mut self, record: Record<'_>) -> Result<(), OperatorError>;
 }
 
+/// Diagnostic reported by an operator stage for the runtime/CLI to print.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorDiagnostic {
+    /// Stage status associated with the diagnostic (for example jq rc 5).
+    pub status: i32,
+    /// Diagnostic message printed once by the runtime/CLI.
+    pub message: String,
+}
+
 /// Operator failure.
 #[derive(Debug, thiserror::Error)]
 pub enum OperatorError {
@@ -52,5 +61,9 @@ pub trait Operator {
     /// Stage status evidence after processing (`0` success, non-zero failure/no-match).
     fn status(&self) -> i32 {
         0
+    }
+    /// Diagnostics produced by the stage; operators never write to stderr directly.
+    fn diagnostics(&self) -> Vec<OperatorDiagnostic> {
+        Vec::new()
     }
 }

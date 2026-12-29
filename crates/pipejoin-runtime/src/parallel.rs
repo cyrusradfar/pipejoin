@@ -10,7 +10,7 @@ use pipejoin_ir::{
 use pipejoin_ops::{Emit, Flow, Operator, OperatorError, Record, build_operator};
 
 use crate::engine::{FusedChain, execute_chain};
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, StageDiagnostic};
 use crate::input::{Input, ScanFlow, scan_slice};
 use crate::parallel_sort::ParallelSortOp;
 
@@ -27,6 +27,8 @@ pub struct PipelineOutcome {
     pub source_status: i32,
     /// Per-plan-stage statuses in pipeline order (supported stages only).
     pub stage_statuses: Vec<i32>,
+    /// Stage diagnostics in pipeline/plan order for CLI stderr printing.
+    pub diagnostics: Vec<StageDiagnostic>,
     /// Whether early stop or broken pipe ended execution.
     pub stopped: bool,
     /// Whether the parallel prefix path ran.
@@ -148,9 +150,14 @@ fn shared_span(data: &[u8], bytes: &[u8]) -> Option<(usize, usize)> {
     Some((start.checked_sub(data_start)?, bytes.len()))
 }
 
+struct ChunkOutcome {
+    statuses: Vec<i32>,
+    diagnostics: Vec<StageDiagnostic>,
+}
+
 enum WorkerMessage {
     Batch(Batch),
-    ChunkDone(Vec<i32>),
+    ChunkDone(ChunkOutcome),
     Failed(RuntimeError),
 }
 
@@ -312,7 +319,7 @@ fn run_chunk(
     chunk_index: usize,
     chunk: Chunk,
     context: &WorkerContext<'_>,
-) -> Result<Vec<i32>, RuntimeError> {
+) -> Result<ChunkOutcome, RuntimeError> {
     let operators = build_operators(context.prefix_ops, 0)?;
     let mut chain = FusedChain::new(operators);
     let mut emit = BatchEmit {
@@ -339,10 +346,14 @@ fn run_chunk(
     });
     scan_result?;
     chain.finish(&mut emit)?;
+    let outcome = ChunkOutcome {
+        statuses: chain.stage_statuses(),
+        diagnostics: chain.stage_diagnostics(),
+    };
     emit.flush().map_err(|error| {
         operator_error(error, context.prefix_ops.len().max(1)).with_chunk(chunk_index)
     })?;
-    Ok(chain.stage_statuses())
+    Ok(outcome)
 }
 
 trait ChunkError {
@@ -369,13 +380,13 @@ fn run_worker(worker_id: usize, context: &WorkerContext<'_>) {
             return;
         }
         match run_chunk(chunk_index, *chunk, context) {
-            Ok(statuses) => {
+            Ok(outcome) => {
                 if context.stop.load(Ordering::Acquire) {
                     return;
                 }
                 if context
                     .sender
-                    .send(WorkerMessage::ChunkDone(statuses))
+                    .send(WorkerMessage::ChunkDone(outcome))
                     .is_err()
                 {
                     return;
@@ -438,6 +449,7 @@ fn feed_batch(
 
 struct Collected {
     chunk_statuses: Vec<Option<Vec<i32>>>,
+    chunk_diagnostics: Vec<Option<Vec<StageDiagnostic>>>,
     serial_chain: Option<FusedChain>,
     stopped: bool,
     broken_pipe: bool,
@@ -453,10 +465,15 @@ fn collect_parallel(
     stop: &AtomicBool,
 ) -> Result<Collected, RuntimeError> {
     let mut chunk_statuses: Vec<Option<Vec<i32>>> = vec![None; chunks_len];
+    let mut chunk_diagnostics: Vec<Option<Vec<StageDiagnostic>>> = vec![None; chunks_len];
     let mut stopped = false;
     let mut broken_pipe = false;
     let mut failure: Option<RuntimeError> = None;
-    'outer: for (chunk_index, status_slot) in chunk_statuses.iter_mut().enumerate() {
+    'outer: for (chunk_index, (status_slot, diagnostic_slot)) in chunk_statuses
+        .iter_mut()
+        .zip(chunk_diagnostics.iter_mut())
+        .enumerate()
+    {
         let owner = chunk_index % worker_count;
         let Some(receiver) = receivers[owner].as_ref() else {
             failure = Some(RuntimeError::ChannelClosed { chunk: chunk_index });
@@ -485,8 +502,9 @@ fn collect_parallel(
                         }
                     }
                 }
-                Ok(WorkerMessage::ChunkDone(statuses)) => {
-                    *status_slot = Some(statuses);
+                Ok(WorkerMessage::ChunkDone(outcome)) => {
+                    *status_slot = Some(outcome.statuses);
+                    *diagnostic_slot = Some(outcome.diagnostics);
                     break;
                 }
                 Ok(WorkerMessage::Failed(error)) => {
@@ -523,6 +541,7 @@ fn collect_parallel(
     }
     Ok(Collected {
         chunk_statuses,
+        chunk_diagnostics,
         serial_chain,
         stopped: stopped || broken_pipe,
         broken_pipe,
@@ -550,6 +569,17 @@ fn aggregate_prefix_statuses(ops: &[StageOp], chunk_statuses: &[Option<Vec<i32>>
                     .unwrap_or(0)
             }
         })
+        .collect()
+}
+
+fn aggregate_prefix_diagnostics(
+    chunk_diagnostics: &[Option<Vec<StageDiagnostic>>],
+) -> Vec<StageDiagnostic> {
+    chunk_diagnostics
+        .iter()
+        .filter_map(Option::as_ref)
+        .flatten()
+        .cloned()
         .collect()
 }
 
@@ -660,29 +690,52 @@ fn execute_parallel_attempt(
         if panicked {
             return Err(RuntimeError::Worker("worker thread panicked".to_owned()));
         }
-        let mut stage_statuses = aggregate_prefix_statuses(&prefix_ops, &collected.chunk_statuses);
-        let serial_statuses = collected
-            .serial_chain
-            .as_ref()
-            .map(FusedChain::stage_statuses)
-            .unwrap_or_default();
-        stage_statuses.extend(serial_statuses);
-        let stopped = collected.stopped
-            || collected
-                .serial_chain
-                .as_ref()
-                .is_some_and(FusedChain::stop_requested);
-        Ok(Some(PipelineOutcome {
+        Ok(Some(build_parallel_outcome(
             source_status,
-            stage_statuses,
-            stopped,
-            used_parallel_prefix: true,
-            used_parallel_sort: sort_flag.load(Ordering::Acquire),
-            broken_pipe: collected.broken_pipe,
-            chunks: chunks.len(),
-        }))
+            &prefix_ops,
+            prefix_count,
+            &collected,
+            sort_flag,
+            chunks.len(),
+        )))
     })?;
     Ok(parallel)
+}
+
+fn build_parallel_outcome(
+    source_status: i32,
+    prefix_ops: &[StageOp],
+    prefix_count: usize,
+    collected: &Collected,
+    sort_flag: &AtomicBool,
+    chunks_len: usize,
+) -> PipelineOutcome {
+    let mut stage_statuses = aggregate_prefix_statuses(prefix_ops, &collected.chunk_statuses);
+    let serial_statuses = collected
+        .serial_chain
+        .as_ref()
+        .map(FusedChain::stage_statuses)
+        .unwrap_or_default();
+    stage_statuses.extend(serial_statuses);
+    let mut diagnostics = aggregate_prefix_diagnostics(&collected.chunk_diagnostics);
+    if let Some(chain) = collected.serial_chain.as_ref() {
+        diagnostics.extend(chain.stage_diagnostics_with_offset(prefix_count));
+    }
+    let stopped = collected.stopped
+        || collected
+            .serial_chain
+            .as_ref()
+            .is_some_and(FusedChain::stop_requested);
+    PipelineOutcome {
+        source_status,
+        stage_statuses,
+        diagnostics,
+        stopped,
+        used_parallel_prefix: true,
+        used_parallel_sort: sort_flag.load(Ordering::Acquire),
+        broken_pipe: collected.broken_pipe,
+        chunks: chunks_len,
+    }
 }
 
 fn execute_serial_all(
@@ -698,6 +751,7 @@ fn execute_serial_all(
     Ok(PipelineOutcome {
         source_status: outcome.source_status,
         stage_statuses: outcome.stage_statuses,
+        diagnostics: outcome.diagnostics,
         stopped: outcome.stopped,
         used_parallel_prefix: false,
         used_parallel_sort: sort_flag.load(Ordering::Acquire),
