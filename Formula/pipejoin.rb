@@ -7,25 +7,25 @@ class Pipejoin < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.0/pipejoin-0.1.0-aarch64-apple-darwin.tar.gz"
-      sha256 "1b09fc3a51ffa17ae1fe245ca74a51523c22cf281e07c43904764401ba1623fb"
+      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.1/pipejoin-0.1.1-aarch64-apple-darwin.tar.gz"
+      sha256 "619c4c701202ab97c7a3093d40300794315117cc22caeb6b70603e34731a8d32"
     end
 
     on_intel do
-      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.0/pipejoin-0.1.0-x86_64-apple-darwin.tar.gz"
-      sha256 "a910c591a5619160a42eff3f940c0756786c79129128703a11143054635e92d4"
+      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.1/pipejoin-0.1.1-x86_64-apple-darwin.tar.gz"
+      sha256 "e8ef4d02c2171ddf6f0ed61b6ba29fcab29bfbfe7b8fa9a7d241a465b9d99c5b"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.0/pipejoin-0.1.0-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "f9e93c9a798d0e4ffcede569581e087c152cfab731dcf0e9f711f85a73f3d9a3"
+      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.1/pipejoin-0.1.1-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "8a9faa4b0b4989202be71bff2d37d790cfc531fe0e0a23419045de17d703bdf6"
     end
 
     on_intel do
-      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.0/pipejoin-0.1.0-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "ecd68fb8b953c8d577d0a5d8487642f84ddb45e381d0148b83f487a9dab369ca"
+      url "https://github.com/cyrusradfar/pipejoin/releases/download/v0.1.1/pipejoin-0.1.1-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "79a5ccbdabec913446750328e5bca281cdb5ff75bcbee333d190d0a4f3bac278"
     end
   end
 
