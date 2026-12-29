@@ -62,12 +62,12 @@ A **structural blocker** is a fact only the user can resolve: missing/unauthenti
 - Never bypass safety or quality gates. Fix the root cause.
 - Run `date '+%Y-%m-%d'` before writing any date; never guess today's date.
 - Update this file and `docs/` when commands, layout, or constraints land. Delete stale claims.
-- When the supported surface changes, update the README supported table and the open-source mission board in `docs/missions.md`.
+- When the supported surface changes, update the README supported table and the mission board in `docs/missions.md`.
 
 ## Where things live
 
 - `docs/adr/` — architecture decision records; `0001-init-vision.md` is the vision, architecture, constraints, and success criteria (source of truth)
-- `docs/missions.md` — open-source mission board: PR-sized coverage missions, dependencies, claim and PR workflow
+- `docs/missions.md` — mission board: PR-sized coverage missions, dependencies, claim and PR workflow
 - `docs/process/` — local SUPER / SPIRALS / workflow doctrine
 - `docs/benchmarks.md`, `docs/reports/benchmark-suite.md`, `docs/parity-corpus.md` — measurement record, generated benchmark report, parity corpus notes
 - `docs/design/`, `docs/tickets/`, `docs/checkpoint/`, `docs/launch/` — ephemeral local work docs, gitignored and never committed

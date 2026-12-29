@@ -13,7 +13,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
-license = "LicenseRef-MITNC-1.0 OR Apache-2.0"
+license = "LicenseRef-MITNC-1.0"
 repository = "https://github.com/cyrusradfar/pipejoin"
 
 [workspace.dependencies]

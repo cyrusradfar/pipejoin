@@ -13,11 +13,11 @@ All notable changes to Pipejoin are recorded here.
 - Coding routing census (`bench-suite-census`), pre-registered command-mix replay (`bench-suite-replay`), savings calculator/sensitivity (`bench-suite-calc`), deterministic multi-host Markdown report (`bench-suite-report`), and chart-ready presentation export with manifest, data dictionary, and chart specs (`bench-suite-export`).
 - Committed benchmark snapshot: raw runs and aggregates under `benchmarks/results/`, export under `benchmarks/exports/export-218940442df1/`, and generated report `docs/reports/benchmark-suite.md` with AC-1..AC-13 checklist.
 - CI benchmark-suite smoke on Ubuntu/macOS and Docker smoke job; runbook in `benchmarks/README.md`.
-- Open-source mission board (`docs/missions.md`): 56 PR-sized coverage missions across search, text transforms, JSON/awk, windows/aggregates, scale, new command shapes, and shell reach, with dependencies, parity requirements, starter missions, and claim/PR steps. README now links the board and states that install is additive: `|` behavior stays unchanged unless you opt into a shell profile hook.
+- Mission board (`docs/missions.md`): 56 PR-sized coverage missions across search, text transforms, JSON/awk, windows/aggregates, scale, new command shapes, and shell reach, with dependencies, parity requirements, starter missions, and claim/PR steps. README now links the board and states that install is additive: `|` behavior stays unchanged unless you opt into a shell profile hook.
 
 ### Changed
 
-- Project license: replaced `LICENSE-MIT` with the MIT + NO CLAUDE license (MITNC-1.0, SPDX `LicenseRef-MITNC-1.0`), copied from the canonical license text; `LICENSE-APACHE` remains as the alternate license. Updated Cargo metadata, README, Homebrew formula, release packaging, and Docker ignore references.
+- Project license: replaced `LICENSE-MIT` with the canonical MIT + NO CLAUDE license (MITNC-1.0, SPDX `LicenseRef-MITNC-1.0`). Removed the Apache-2.0 alternate license because it would permit Excluded Parties to use the Work. Updated Cargo metadata, README, Homebrew formula, release packaging, and Docker ignore references.
 
 ### Fixed
 

@@ -4,7 +4,7 @@
 
 Installing `pj` is additive. It does not change how `|` works in your shell, and it does not edit your rc files. Transparent routing is opt-in: add one line to your bash or zsh profile (`eval "$(pj init bash)"` or `eval "$(pj init zsh)"`, or `pj init fish | source` for fish). See [Interactive shell hooks](#interactive-shell-hooks) for directions and limits.
 
-Pipejoin is open source under the MIT + NO CLAUDE license (MITNC-1.0) or Apache-2.0. To help extend coverage, pick a PR-sized mission from the [mission board](docs/missions.md).
+Pipejoin is source-available under the MIT + NO CLAUDE license (MITNC-1.0). Commercial use is allowed for all non-Excluded Parties. To help extend coverage, pick a PR-sized mission from the [mission board](docs/missions.md).
 
 ## Results at a glance
 
@@ -354,7 +354,7 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 
 ## Contributing
 
-Pipejoin is open source under the MIT + NO CLAUDE license (MITNC-1.0) or Apache-2.0, and the architecture is built for community-added commands, flags, and passes. The [mission board](docs/missions.md) lists PR-sized coverage gaps with scope, dependencies, and parity checks. Pick a mission, open an issue with its ID, and send a PR.
+Pipejoin is source-available under the MIT + NO CLAUDE license (MITNC-1.0), and the architecture is built for community-added commands, flags, and passes. The [mission board](docs/missions.md) lists PR-sized coverage gaps with scope, dependencies, and parity checks. Pick a mission, open an issue with its ID, and send a PR.
 
 - Read [`AGENTS.md`](AGENTS.md), [`docs/missions.md`](docs/missions.md), and [`docs/adr/0001-init-vision.md`](docs/adr/0001-init-vision.md).
 - Add a command as an adapter in `pipejoin-ops` plus an operator/lowering path; add a parity case for host behavior and explain assertions for the plan.
@@ -373,4 +373,4 @@ Pipejoin is open source under the MIT + NO CLAUDE license (MITNC-1.0) or Apache-
 
 ## License
 
-Dual-licensed under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE-MITNC) or [Apache-2.0](LICENSE-APACHE). See [`LICENSE-MITNC`](LICENSE-MITNC) and [`LICENSE-APACHE`](LICENSE-APACHE).
+Licensed under the canonical [MIT + NO CLAUDE license (MITNC-1.0)](LICENSE-MITNC). Commercial use is permitted for all non-Excluded Parties. Excluded Parties include Anthropic, its affiliates, and systems acting for them. See [`LICENSE-MITNC`](LICENSE-MITNC).

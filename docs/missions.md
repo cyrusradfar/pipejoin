@@ -1,6 +1,6 @@
 # Pipejoin Missions
 
-Pipejoin is an open-source project. v0.1.0 proves the core idea on a deliberately
+Pipejoin is a source-available project. v0.1.0 proves the core idea on a deliberately
 narrow surface: 12 commands in specific forms under `LC_ALL=C`. Everything else
 falls back to the host shell. This board is the path from that MVP to broad,
 trustworthy coverage of data-heavy and search-heavy Unix pipelines.
