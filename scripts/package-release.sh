@@ -10,6 +10,16 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name" "$out"
 cp "$binary" "$stage/$name/pj"
+case "$target" in
+  *apple-darwin)
+    if ! command -v codesign >/dev/null 2>&1; then
+      echo "package-release: codesign is required for ${target}" >&2
+      exit 1
+    fi
+    codesign --force --sign - "$stage/$name/pj"
+    codesign --verify --verbose "$stage/$name/pj"
+    ;;
+esac
 cp README.md LICENSE-MITNC "$stage/$name/"
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 (cd "$out" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" 2>/dev/null || sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")

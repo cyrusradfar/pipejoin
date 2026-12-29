@@ -3,6 +3,7 @@
 mod support;
 
 use std::io::Write as _;
+use std::os::fd::FromRawFd as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -70,6 +71,47 @@ fn pipefail_to_head(file: &Path, cache: &Path, pj_args: &str) -> BoundedOutput {
         .args(["-o", "pipefail", "-c", &script, pj])
         .arg(pipeline);
     run_bounded_command(command)
+}
+
+fn run_with_closed_stdout_pipe(args: &[&str]) -> std::process::Output {
+    let mut fds = [0_i32; 2];
+    // SAFETY: `fds` has room for two descriptors; `pipe` initializes both on success.
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: the read end is open and is not used after closing it.
+    unsafe {
+        libc::close(fds[0]);
+    }
+    // SAFETY: the write end was returned by `pipe`; ownership transfers to `File`.
+    let write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pj"));
+    command
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(write_end))
+        .stderr(Stdio::piped());
+    command.output().expect("run pj with closed stdout pipe")
+}
+
+#[test]
+fn cli_stdout_epipe_reports_141_without_stderr() {
+    let cases: &[&[&str]] = &[
+        &["--help"],
+        &["--version"],
+        &["init", "bash"],
+        &["shell-eligible", "--", "cat a | wc -l"],
+        &["--explain", "--", "cat a | wc -l"],
+        &["--explain", "--", ""],
+    ];
+    for args in cases {
+        let output = run_with_closed_stdout_pipe(args);
+        assert_eq!(output.status.code(), Some(141), "args {args:?}");
+        assert!(
+            output.stderr.is_empty(),
+            "args {args:?} must not print stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]

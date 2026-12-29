@@ -1,7 +1,7 @@
 //! Argument parsing for the `pj` command line.
 
 use std::ffi::{OsStr, OsString};
-
+use std::io::Write as _;
 use std::process::Command;
 
 use pipejoin_ir::{PlanItem, Source};
@@ -113,6 +113,7 @@ const HELP: &str = concat!(
     "  0  success\n",
     "  1  shell-eligible not eligible, runtime error, or pipeline failure\n",
     "  2  usage error\n",
+    "  141 stdout broken pipe (EPIPE)\n",
     "  Running a pipeline returns the pipeline's last-stage exit status.\n",
     "  An empty or whitespace-only pipeline runs through the host shell and exits 0.\n",
 );
@@ -126,6 +127,7 @@ const INIT_HELP: &str = concat!(
     "Exit codes:\n",
     "  0  success\n",
     "  2  usage error\n",
+    "  141 stdout broken pipe (EPIPE)\n",
 );
 
 const SHELL_ELIGIBLE_HELP: &str = concat!(
@@ -139,6 +141,7 @@ const SHELL_ELIGIBLE_HELP: &str = concat!(
     "  0  eligible\n",
     "  1  not eligible\n",
     "  2  usage error\n",
+    "  141 stdout broken pipe (EPIPE)\n",
 );
 
 fn help_requested(args: &[OsString]) -> bool {
@@ -312,8 +315,23 @@ pub fn effective_jobs(option: Option<u16>) -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(DEFAULT_JOB_CAP))
 }
 
-fn print_help(text: &str) {
-    print!("{text}");
+fn write_stdout(text: &str) -> i32 {
+    let mut stdout = std::io::stdout().lock();
+    let result = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
+    match result {
+        Ok(()) => 0,
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => SIGPIPE_EXIT_STATUS,
+        Err(error) => {
+            eprintln!("pj: {error}");
+            1
+        }
+    }
+}
+
+fn print_help(text: &str) -> i32 {
+    write_stdout(text)
 }
 
 fn has_unsupported_items(planned: &crate::explain::PlannedPipeline) -> bool {
@@ -402,10 +420,12 @@ fn run_shell_eligible(pipeline: &str) -> i32 {
     let Some(commands) = crate::shell::eligible_stage_commands(pipeline) else {
         return 1;
     };
+    let mut output = String::new();
     for command in commands {
-        println!("{command}");
+        output.push_str(&command);
+        output.push('\n');
     }
-    0
+    write_stdout(&output)
 }
 
 pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u16>) -> i32 {
@@ -413,8 +433,7 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
     if pipeline.trim().is_empty() {
         if explain {
             let text = crate::explain::explain_pipeline(pipeline, jobs);
-            print!("{text}");
-            return 0;
+            return write_stdout(&text);
         }
         return run_shell_pipeline(pipeline);
     }
@@ -422,15 +441,13 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
         if explain {
             let text =
                 crate::explain::explain_whole_fallback(pipeline, Some(NON_C_LOCALE_DETAIL), jobs);
-            print!("{text}");
-            return 0;
+            return write_stdout(&text);
         }
         return run_shell_pipeline(pipeline);
     }
     if explain {
         let text = crate::explain::explain_pipeline(pipeline, jobs);
-        print!("{text}");
-        return 0;
+        return write_stdout(&text);
     }
     let mut planned = crate::explain::plan_pipeline(pipeline, jobs);
     if planned.ir.is_whole_fallback() {
@@ -461,22 +478,10 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
 
 fn run_action(options: &CliOptions) -> i32 {
     match &options.action {
-        CliAction::Help => {
-            print_help(HELP);
-            0
-        }
-        CliAction::InitHelp => {
-            print_help(INIT_HELP);
-            0
-        }
-        CliAction::ShellEligibleHelp => {
-            print_help(SHELL_ELIGIBLE_HELP);
-            0
-        }
-        CliAction::Version => {
-            println!("pj {}", env!("CARGO_PKG_VERSION"));
-            0
-        }
+        CliAction::Help => print_help(HELP),
+        CliAction::InitHelp => print_help(INIT_HELP),
+        CliAction::ShellEligibleHelp => print_help(SHELL_ELIGIBLE_HELP),
+        CliAction::Version => write_stdout(&format!("pj {}\n", env!("CARGO_PKG_VERSION"))),
         CliAction::Run { pipeline, explain } => run_pipeline(pipeline, *explain, options.jobs),
         CliAction::ShellEligible { pipeline } => run_shell_eligible(pipeline),
         CliAction::Init { shell } => run_init(shell),
@@ -488,8 +493,7 @@ fn run_init(shell: &str) -> i32 {
         eprintln!("pj: unknown shell: {shell}");
         return 2;
     };
-    print!("{script}");
-    0
+    write_stdout(script)
 }
 
 /// Parse arguments and return a process exit code.

@@ -18,6 +18,7 @@ All notable changes to Pipejoin are recorded here.
 
 - Version bumped to 0.1.2; workspace, installer default, tests, and docs track 0.1.2.
 - `blake3` cache hashing uses the pure-Rust implementation, so builds do not compile C or assembly.
+- macOS release packaging ad-hoc signs every Darwin binary with `codesign --force --sign -` and verifies the signature.
 - `PJ_DISABLE` treats unset, empty, or `0` as enabled; any other non-empty value disables hook/wrapper routing. Explicit `pj` is unaffected.
 - Interactive hooks use shell-specific shadowing checks (bash `BASH_ALIASES`/`declare -F`/`type -a`, zsh `whence`, fish generated-body verification), allow only safe same-command `--color=auto|never` / `--colour=auto|never` aliases with non-final/final rules, and print one concise skip reason only after `pj shell-eligible` succeeds.
 - Non-C locale explain output is now `Whole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)`; exact fixtures and benchmark plans are updated.
@@ -30,6 +31,7 @@ All notable changes to Pipejoin are recorded here.
 - Non-regular inputs (directories, FIFOs, devices, sockets, symlinks to them, and directory stdin) route the whole pipeline to host shell parity; `--explain` returns promptly without opening them and reports `non-regular input`. Input opens use `O_NONBLOCK` + `fstat` rechecks.
 - jq 1.7.1 edge parity: leading UTF-8 BOM at absolute stream start, jq-compatible invalid UTF-8 string decoder, NaN/Infinity grammar including NaN trailing digits, numeric special semantics and lowercase infinity formatting, and shared 256-slot parser/scanner depth limit with rc 5 and prefix preservation.
 - Closed stdin/stdout/stderr and broken-pipe behavior match host semantics; empty/whitespace pipelines run host shell fallback rc 0, `--explain` reports `empty pipeline`, and `pj shell-eligible ''` exits 1.
+- CLI stdout subcommands (`--help`, `--version`, `init`, `shell-eligible`, `--explain`) exit 141 with no stderr on stdout EPIPE instead of panicking.
 - Missing-file `cat` stderr drops ` (os error N)` and formats as `cat: <path>: No such file or directory`; jq parse/path failures no longer print nothing to stderr.
 - Parallel prefix 16 MiB Linux BGL `grep -Fv ERROR | wc -l` default-jobs result is no longer slower than `--jobs 1`.
 
