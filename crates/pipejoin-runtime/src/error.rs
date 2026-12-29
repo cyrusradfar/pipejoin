@@ -1,5 +1,8 @@
 //! Runtime error types.
 
+/// Exit status reported for a broken pipe on pj's own stdout (`128 + SIGPIPE`).
+pub const SIGPIPE_EXIT_STATUS: i32 = 141;
+
 /// Runtime failure.
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {

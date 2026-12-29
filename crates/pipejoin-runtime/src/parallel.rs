@@ -20,6 +20,7 @@ pub const PREFIX_BATCH_BYTES: usize = 256 * 1024;
 pub const PREFIX_CHANNEL_BATCHES: usize = 2;
 
 /// Outcome of executing one supported pipeline (serial or parallel).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PipelineOutcome {
     /// Source stage status (`cat` missing file -> 1).
@@ -32,6 +33,8 @@ pub struct PipelineOutcome {
     pub used_parallel_prefix: bool,
     /// Whether any eligible sort actually used the parallel sort path.
     pub used_parallel_sort: bool,
+    /// Whether a write to the output sink hit EPIPE.
+    pub broken_pipe: bool,
     /// Number of input chunks processed by the parallel prefix (0 when serial).
     pub chunks: usize,
 }
@@ -367,6 +370,7 @@ struct Collected {
     chunk_statuses: Vec<Option<Vec<i32>>>,
     serial_chain: Option<FusedChain>,
     stopped: bool,
+    broken_pipe: bool,
 }
 
 fn collect_parallel(
@@ -450,6 +454,7 @@ fn collect_parallel(
         chunk_statuses,
         serial_chain,
         stopped: stopped || broken_pipe,
+        broken_pipe,
     })
 }
 
@@ -601,6 +606,7 @@ fn execute_parallel_attempt(
             stopped,
             used_parallel_prefix: true,
             used_parallel_sort: sort_flag.load(Ordering::Acquire),
+            broken_pipe: collected.broken_pipe,
             chunks: chunks.len(),
         }))
     })?;
@@ -623,6 +629,7 @@ fn execute_serial_all(
         stopped: outcome.stopped,
         used_parallel_prefix: false,
         used_parallel_sort: sort_flag.load(Ordering::Acquire),
+        broken_pipe: outcome.broken_pipe,
         chunks: 0,
     })
 }

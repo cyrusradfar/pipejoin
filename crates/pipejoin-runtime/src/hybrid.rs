@@ -78,21 +78,26 @@ pub fn execute_supported_run(
     execute_chain(input, &mut chain, sink)
 }
 
-fn finish_sink<W: Write>(writer: OutputWriter<W>) -> Result<(), RuntimeError> {
+fn finish_sink<W: Write>(writer: OutputWriter<W>) -> Result<bool, RuntimeError> {
     match writer.finish() {
-        Ok(_) => Ok(()),
-        Err(error) if error.is_broken_pipe() => Ok(()),
+        Ok(_) => Ok(false),
+        Err(error) if error.is_broken_pipe() => Ok(true),
         Err(error) => Err(error),
     }
 }
 
 fn combine_run(
     result: Result<RunOutcome, RuntimeError>,
-    flushed: Result<(), RuntimeError>,
-) -> Result<Option<RunOutcome>, RuntimeError> {
-    match (result, flushed) {
-        (Ok(outcome), Ok(())) => Ok(Some(outcome)),
-        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+    flushed: Result<bool, RuntimeError>,
+) -> Result<(Option<RunOutcome>, bool), RuntimeError> {
+    let flushed_broken = flushed?;
+    match result {
+        Ok(outcome) => {
+            let broken = outcome.broken_pipe || flushed_broken;
+            Ok((Some(outcome), broken))
+        }
+        Err(error) if error.is_broken_pipe() => Ok((None, true)),
+        Err(error) => Err(error),
     }
 }
 
@@ -100,12 +105,12 @@ fn run_into<W: Write>(
     ops: &[StageOp],
     mut input: Input,
     mut writer: OutputWriter<W>,
-) -> ThreadResult {
+) -> (Result<Option<RunOutcome>, RuntimeError>, bool) {
     let result = execute_supported_run(ops, &mut input, &mut writer);
     let flushed = finish_sink(writer);
-    ThreadResult {
-        component_index: 0,
-        outcome: combine_run(result, flushed),
+    match combine_run(result, flushed) {
+        Ok((outcome, broken)) => (Ok(outcome), broken),
+        Err(error) => (Err(error), false),
     }
 }
 
@@ -115,12 +120,18 @@ fn run_supported_job(
     input: Input,
     sink: Sink,
 ) -> ThreadResult {
-    let mut result = match sink {
-        Sink::Pipe(writer) => run_into(ops, input, writer),
+    let (outcome, stdout_broken_pipe) = match sink {
+        Sink::Pipe(writer) => {
+            let (outcome, _internal_broken_pipe) = run_into(ops, input, writer);
+            (outcome, false)
+        }
         Sink::Stdout(writer) => run_into(ops, input, writer),
     };
-    result.component_index = component_index;
-    result
+    ThreadResult {
+        component_index,
+        outcome,
+        stdout_broken_pipe,
+    }
 }
 
 fn pump_files(mut input: Input, mut writer: ChildStdin) -> Result<(), RuntimeError> {
@@ -141,6 +152,16 @@ fn pump_files(mut input: Input, mut writer: ChildStdin) -> Result<(), RuntimeErr
 struct ThreadResult {
     component_index: usize,
     outcome: Result<Option<RunOutcome>, RuntimeError>,
+    stdout_broken_pipe: bool,
+}
+
+/// Outcome of executing a pipeline with opaque runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HybridOutcome {
+    /// Final pipeline status from the last component.
+    pub status: i32,
+    /// Whether a supported component hit EPIPE on pj's own stdout.
+    pub broken_pipe: bool,
 }
 
 enum Sink {
@@ -331,6 +352,7 @@ fn run_jobs(jobs: Vec<Job>) -> (Vec<ThreadResult>, Option<RuntimeError>) {
                     .spawn_scoped(scope, move || ThreadResult {
                         component_index: 0,
                         outcome: pump_files(input, writer).map(|()| None),
+                        stdout_broken_pipe: false,
                     }),
             };
             match spawned {
@@ -346,6 +368,7 @@ fn run_jobs(jobs: Vec<Job>) -> (Vec<ThreadResult>, Option<RuntimeError>) {
             results.push(handle.join().unwrap_or_else(|_| ThreadResult {
                 component_index: usize::MAX,
                 outcome: Err(RuntimeError::Worker("pipeline thread panicked".to_owned())),
+                stdout_broken_pipe: false,
             }));
         }
     });
@@ -383,9 +406,11 @@ fn wait_children(slots: &mut ChildSlots, stop_index: Option<usize>) -> Vec<Optio
 fn collect_results(
     results: Vec<ThreadResult>,
     mut statuses: Vec<Option<i32>>,
-) -> Result<Vec<Option<i32>>, RuntimeError> {
+) -> Result<(Vec<Option<i32>>, bool), RuntimeError> {
     let mut error = None;
+    let mut stdout_broken_pipe = false;
     for result in results {
+        stdout_broken_pipe |= result.stdout_broken_pipe;
         match result.outcome {
             Ok(Some(outcome)) => {
                 if result.component_index < statuses.len() {
@@ -402,12 +427,12 @@ fn collect_results(
     }
     match error {
         Some(failure) => Err(failure),
-        None => Ok(statuses),
+        None => Ok((statuses, stdout_broken_pipe)),
     }
 }
 
 /// Execute a pipeline with opaque runs bridged to host shells over OS pipes.
-pub fn execute_hybrid(ir: &PipelineIr) -> Result<i32, RuntimeError> {
+pub fn execute_hybrid(ir: &PipelineIr) -> Result<HybridOutcome, RuntimeError> {
     let components = partition(ir);
     if !components
         .iter()
@@ -435,8 +460,12 @@ pub fn execute_hybrid(ir: &PipelineIr) -> Result<i32, RuntimeError> {
     if let Some(error) = spawn_error {
         return Err(error);
     }
-    let statuses = collect_results(results, statuses)?;
-    Ok(statuses.last().and_then(|status| *status).unwrap_or(0))
+    let (statuses, broken_pipe) = collect_results(results, statuses)?;
+    let status = statuses.last().and_then(|status| *status).unwrap_or(0);
+    Ok(HybridOutcome {
+        status,
+        broken_pipe,
+    })
 }
 
 #[cfg(test)]

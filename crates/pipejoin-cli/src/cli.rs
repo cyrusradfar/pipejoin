@@ -6,8 +6,8 @@ use std::process::Command;
 
 use pipejoin_ir::{PlanItem, Source};
 use pipejoin_runtime::{
-    Input, OutputWriter, ProcessStdout, RuntimeError, execute_hybrid, execute_planned,
-    jit_sum_available, standard_stdio_state,
+    Input, OutputWriter, ProcessStdout, RuntimeError, SIGPIPE_EXIT_STATUS, execute_hybrid,
+    execute_planned, jit_sum_available, standard_stdio_state,
 };
 
 /// Maximum worker count accepted by `--jobs`.
@@ -343,7 +343,8 @@ fn run_shell_pipeline(pipeline: &str) -> i32 {
 
 fn execute_fallback_plan(ir: &pipejoin_ir::PipelineIr, pipeline: &str) -> i32 {
     match execute_hybrid(ir) {
-        Ok(status) => status,
+        Ok(outcome) if outcome.broken_pipe => SIGPIPE_EXIT_STATUS,
+        Ok(outcome) => outcome.status,
         Err(RuntimeError::NonRegularInput) => run_shell_pipeline(pipeline),
         Err(error) => {
             eprintln!("pj: {error}");
@@ -367,12 +368,13 @@ fn execute_supported_plan(
         &mut sink,
     );
     match executed {
+        Ok(outcome) if outcome.broken_pipe => Ok(SIGPIPE_EXIT_STATUS),
         Ok(outcome) => match sink.finish() {
             Ok(_) => Ok(outcome.exit_status()),
-            Err(error) if error.is_broken_pipe() => Ok(outcome.exit_status()),
+            Err(error) if error.is_broken_pipe() => Ok(SIGPIPE_EXIT_STATUS),
             Err(error) => Err(error),
         },
-        Err(error) if error.is_broken_pipe() => Ok(0),
+        Err(error) if error.is_broken_pipe() => Ok(SIGPIPE_EXIT_STATUS),
         Err(error) => Err(error),
     }
 }
