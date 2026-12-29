@@ -21,5 +21,12 @@ case "$target" in
     ;;
 esac
 cp README.md LICENSE-MITNC "$stage/$name/"
-tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
+case "$(uname -s)" in
+  Darwin)
+    COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$stage" -czf "$out/$name.tar.gz" "$name"
+    ;;
+  *)
+    tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
+    ;;
+esac
 (cd "$out" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" 2>/dev/null || sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")

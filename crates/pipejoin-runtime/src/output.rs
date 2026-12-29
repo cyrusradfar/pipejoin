@@ -14,19 +14,28 @@ pub const OUTPUT_BUFFER_BYTES: usize = 64 * 1024;
 /// fused output keeps exit status 0 while nonempty output fails like a host tool.
 pub struct ProcessStdout;
 
+fn write_stdout_fd(buf: &[u8]) -> io::Result<usize> {
+    // SAFETY: `buf` is a readable slice of `buf.len()` bytes and fd 1 is a descriptor.
+    let written = unsafe { libc::write(1, buf.as_ptr().cast(), buf.len()) };
+    if written < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    usize::try_from(written).map_err(|_| io::Error::other("stdout write size overflow"))
+}
+
 impl Write for ProcessStdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if standard_stdio_state().stdout_closed() {
             return Err(io::Error::from_raw_os_error(libc::EBADF));
         }
-        io::stdout().write(buf)
+        write_stdout_fd(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
         if standard_stdio_state().stdout_closed() {
             return Err(io::Error::from_raw_os_error(libc::EBADF));
         }
-        io::stdout().flush()
+        Ok(())
     }
 }
 

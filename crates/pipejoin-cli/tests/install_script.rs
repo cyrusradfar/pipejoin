@@ -122,6 +122,7 @@ fn assert_install_messages(stdout: &str) {
         installed.as_str(),
         "pj-sh",
         "pj-bash",
+        "export LC_ALL=C",
         "pj init zsh",
         "pj init bash",
         "pj init fish",

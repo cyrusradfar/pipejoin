@@ -96,17 +96,18 @@ cat <<EOF
 
 Next steps (this installer did not edit any shell rc files):
 
-  Activate the interactive hook in your shell startup:
+  Activate the interactive hook in your shell startup (LC_ALL=C is required for fused routing):
+    export LC_ALL=C
     zsh (5.x):        eval "\$(pj init zsh)"
     bash (>= 4.0):    eval "\$(pj init bash)"
     fish:             pj init fish | source
 
-  Or use the wrappers for scripts and agents:
+  Or use the wrappers for scripts and agents (LC_ALL=C required for fusion):
     pj-sh -c '<pipeline>'
     pj-bash -c '<pipeline>'
 
   Check the plan without running:
-    pj --explain --jobs 4 -- '<pipeline>'
+    LC_ALL=C pj --explain --jobs 4 -- '<pipeline>'
 
   Disable hook/wrapper routing for one session:
     export PJ_DISABLE=1

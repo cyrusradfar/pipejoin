@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use support::{BoundedOutput, run_bounded_closing_fds};
+use support::{BoundedOutput, run_bounded, run_bounded_closing_fds};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -229,6 +229,44 @@ fn closed_fds_work_through_shell_fallback_and_wrapper_exec_paths() {
     let host_middle = run_closed(host_command(&middle_pipeline), &[2]);
     assert_same(&pj_middle, &host_middle, "middle child closed stderr");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn run_read_only_stdout_program(program: &str, args: &[&str], cache: &Path) -> BoundedOutput {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "exec 1</dev/null; exec \"$@\"", "sh", program]);
+    command.args(args);
+    apply_env(&mut command, cache);
+    run_bounded(&mut command, Duration::from_secs(5))
+}
+
+fn assert_read_only_stdout_matches_host(
+    pipeline: &str,
+    expected_code: i32,
+    cache: &Path,
+) -> BoundedOutput {
+    let pj = run_read_only_stdout_program(env!("CARGO_BIN_EXE_pj"), &["--", pipeline], cache);
+    let host = run_read_only_stdout_program("/bin/sh", &["-c", pipeline], cache);
+    assert!(!pj.timed_out && !host.timed_out, "timeout: {pipeline}");
+    assert_eq!(pj.stdout, host.stdout, "stdout mismatch: {pipeline}");
+    assert_eq!(pj.code(), host.code(), "status mismatch: {pipeline}");
+    assert_eq!(pj.code(), expected_code, "expected status: {pipeline}");
+    pj
+}
+
+#[test]
+fn read_only_stdout_fails_only_on_actual_output_and_matches_host() {
+    let dir = temp_dir("readonly-stdout");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let data = dir.join("data.txt");
+    std::fs::write(&data, b"a\nb\nc\nd\n").expect("write data");
+    let nonempty = format!("cat {} | wc -l", shell_quote(&data));
+    let pj = assert_read_only_stdout_matches_host(&nonempty, 1, &cache);
+    assert!(!pj.stderr.is_empty());
+    let empty = "cat /dev/null | tr a-z A-Z";
+    let pj_empty = assert_read_only_stdout_matches_host(empty, 0, &cache);
+    assert!(pj_empty.stderr.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
