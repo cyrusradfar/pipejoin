@@ -2,6 +2,36 @@
 
 All notable changes to Pipejoin are recorded here.
 
+## [0.1.2] - 2026-12-29
+
+### Added
+
+- Contributor path: `CONTRIBUTING.md` (manual claim/ack, branch, parity-test-first, gate, and PR evidence workflow alongside the maintainer OpenCode workflow), `.github/ISSUE_TEMPLATE/mission.md`, an M-01 walkthrough in `docs/missions.md`, and contributing links in README.
+- Benchmark report host and per-arm disclosure (44 headline cells × 3 `pj` arms per host, default-arm counts) and pair-median ratio footnote; CI now runs `just bench-suite-report --check` and `just bench-suite-export --check`.
+- Standard-stream and process-status contract: runtime `O_CLOEXEC` `/dev/null` sentinels for originally closed fds 0/1/2, closed-stdin host fallback, write-time `EBADF` for closed stdout, harmless closed stderr, and stdout `EPIPE` exit status 141 without stderr.
+- Typed jq diagnostics (`jq: parse error` / path error) propagated through fused, parallel, and hybrid outcomes and printed once to stderr by the CLI.
+- Parallel prefix mixed batches: full-data zero-copy spans for pass-through records plus a batch-local owned arena for transform scratch records.
+- Fixed parity edge cases and bounded timeout helper (process-group kill, drain, FIFO cleanup, self-test); seeded jq edge mutations; `parity-corpus` feature gate for the pinned corpus lane and host `jq 1.7.1` assertion in `just parity-full`.
+- Edge-case contracts documented for non-regular inputs, jq 1.7.1 parity, standard streams, empty pipelines, and diagnostics-only stderr.
+
+### Changed
+
+- Version bumped to 0.1.2; workspace, installer default, tests, and docs track 0.1.2.
+- `PJ_DISABLE` treats unset, empty, or `0` as enabled; any other non-empty value disables hook/wrapper routing. Explicit `pj` is unaffected.
+- Interactive hooks use shell-specific shadowing checks (bash `BASH_ALIASES`/`declare -F`/`type -a`, zsh `whence`, fish generated-body verification), allow only safe same-command `--color=auto|never` / `--colour=auto|never` aliases with non-final/final rules, and print one concise skip reason only after `pj shell-eligible` succeeds.
+- Non-C locale explain output is now `Whole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)`; exact fixtures and benchmark plans are updated.
+- Benchmark snapshot refreshed on clean v0.1.2 HEAD: new Linux aarch64 Docker primary and macOS arm64 local secondary runs, replay/calc/export/report regenerated; corpus-only census stays `census-2026-12-27`. Host disclosure states Linux aarch64 Docker primary, macOS arm64 secondary, x86_64 CI parity/smoke only, with no x86_64 timing claim.
+- README documents full activation with install-specific PATH (curl and Homebrew), `LC_ALL=C` scoping/side effects, `pj-bash` recommendations and `pj-sh` dash warning, self-contained binary/build caveats, and updated launch fixture and pinned-suite numbers.
+- Source-available license wording clarified as `source-available (MITNC-1.0, not OSI open source)` with `LICENSE-MITNC` links.
+
+### Fixed
+
+- Non-regular inputs (directories, FIFOs, devices, sockets, symlinks to them, and directory stdin) route the whole pipeline to host shell parity; `--explain` returns promptly without opening them and reports `non-regular input`. Input opens use `O_NONBLOCK` + `fstat` rechecks.
+- jq 1.7.1 edge parity: leading UTF-8 BOM at absolute stream start, jq-compatible invalid UTF-8 string decoder, NaN/Infinity grammar including NaN trailing digits, numeric special semantics and lowercase infinity formatting, and shared 256-slot parser/scanner depth limit with rc 5 and prefix preservation.
+- Closed stdin/stdout/stderr and broken-pipe behavior match host semantics; empty/whitespace pipelines run host shell fallback rc 0, `--explain` reports `empty pipeline`, and `pj shell-eligible ''` exits 1.
+- Missing-file `cat` stderr drops ` (os error N)` and formats as `cat: <path>: No such file or directory`; jq parse/path failures no longer print nothing to stderr.
+- Parallel prefix 16 MiB Linux BGL `grep -Fv ERROR | wc -l` default-jobs result is no longer slower than `--jobs 1`.
+
 ## [0.1.1] - 2026-12-29
 
 ### Added

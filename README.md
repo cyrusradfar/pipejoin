@@ -1,10 +1,10 @@
 # Pipejoin
 
-`pj` runs supported Unix pipelines as one fused, zero-copy Rust process. It targets data-heavy shell work: filtering logs, counting matches, projecting JSONL fields, sorting, grouping, and summing multi-megabyte files. Output bytes and exit codes match `/bin/sh -c` under `LC_ALL=C`. Unsupported work falls back to the host shell.
+`pj` runs supported Unix pipelines as one fused Rust process. It targets data-heavy shell work: filtering logs, counting matches, projecting JSONL fields, sorting, grouping, and summing multi-megabyte files. Output bytes and exit codes match `/bin/sh -c` under `LC_ALL=C`; stderr is diagnostic-only and not byte-parity guaranteed. Unsupported work falls back to the host shell. Here, "zero-copy" means no OS-pipe copies between fused stages: inputs are `mmap`'d or streamed, pass-through records use shared input spans, and transforming stages use in-memory buffers.
 
-Installing `pj` is additive. It does not change how `|` works in your shell, and it does not edit your rc files. Transparent routing is opt-in: add one line to your bash or zsh profile (`eval "$(pj init bash)"` or `eval "$(pj init zsh)"`, or `pj init fish | source` for fish). See [Interactive shell hooks](#interactive-shell-hooks) for directions and limits.
+Installing `pj` is additive. It does not change how `|` works in your shell, and it does not edit your rc files. Transparent routing is opt-in: see [Full activation](#full-activation) for install-specific PATH, `LC_ALL=C`, and hook commands. See [Interactive shell hooks](#interactive-shell-hooks) for hook behavior and limits.
 
-Pipejoin is source-available under the MIT + NO CLAUDE license (MITNC-1.0). Commercial use is allowed for all non-Excluded Parties. To help extend coverage, pick a PR-sized mission from the [mission board](docs/missions.md).
+Pipejoin is source-available under the [MIT + NO CLAUDE license (MITNC-1.0)](LICENSE-MITNC), not OSI open source. Commercial use is allowed for all non-Excluded Parties. To help extend coverage, pick a PR-sized mission from the [mission board](docs/missions.md).
 
 ## Results at a glance
 
@@ -12,19 +12,19 @@ All rows are measured snapshots from committed records. Hosts, methods, and inpu
 
 | Pipeline | Host and input | Shell | `pj` | Speedup |
 | --- | --- | ---: | ---: | ---: |
-| `cat access.log \| tr a-z A-Z \| grep ' 500 ' \| wc -l` | Apple M4 Max, 16 MiB launch fixture, default jobs | 500.63 ms | 6.45 ms | 77.65x |
-| `cat file \| awk '{s += $2} END {print s}'` | Apple M4 Max, 64 MiB OpenSSH slice, warm JIT cache, default jobs | 969.17 ms | 26.75 ms | 36.40x |
-| `cat file \| awk '{print $3}' \| sort \| uniq -c \| sort -nr \| head -n 10` | Apple M4 Max, 46.3 MiB Hadoop slice, default jobs | 821.25 ms | 35.12 ms | 22.94x |
-| `cat file \| grep -Fv 'ERROR' \| wc -l` | Apple M4 Max, 64 MiB BGL slice, default jobs | 334.46 ms | 20.19 ms | 16.71x |
-| `cat file \| awk '{s += $2} END {print s}'` | Linux Docker, 4 vCPU / 4 GiB, 16 MiB OpenSSH slice, warm JIT cache, default jobs | 23.85 ms | 6.77 ms | 3.48x |
-| `cat file \| grep -Fv 'ERROR' \| wc -l` | Linux Docker, 4 vCPU / 4 GiB, 16 MiB BGL slice, default jobs | 12.19 ms | 4.53 ms | 2.67x |
-| `cat file \| jq -r '.commit.collection' \| sort \| uniq -c \| sort -nr \| head -n 10` | Linux Docker, 4 vCPU / 4 GiB, 64 MiB Bluesky JSONL slice, serial `jq`, default jobs | 567.70 ms | 374.80 ms | 1.51x |
+| `cat access.log \| tr a-z A-Z \| grep ' 500 ' \| wc -l` | Apple M4 Max, 16 MiB launch fixture, default jobs | 520.14 ms | 6.38 ms | 81.55x |
+| `cat file \| awk '{s += $2} END {print s}'` | Apple M4 Max, 64 MiB OpenSSH slice, warm JIT cache, default jobs | 1012.30 ms | 27.55 ms | 36.24x |
+| `cat file \| awk '{print $3}' \| sort \| uniq -c \| sort -nr \| head -n 10` | Apple M4 Max, 46.3 MiB Hadoop slice, default jobs | 763.96 ms | 36.13 ms | 21.27x |
+| `cat file \| grep -Fv 'ERROR' \| wc -l` | Apple M4 Max, 64 MiB BGL slice, default jobs | 326.62 ms | 19.19 ms | 17.14x |
+| `cat file \| awk '{s += $2} END {print s}'` | Linux aarch64 Docker, 4 vCPU / 4 GiB, 16 MiB OpenSSH slice, warm JIT cache, default jobs | 23.47 ms | 6.91 ms | 3.39x |
+| `cat file \| grep -Fv 'ERROR' \| wc -l` | Linux aarch64 Docker, 4 vCPU / 4 GiB, 16 MiB BGL slice, default jobs | 11.83 ms | 4.23 ms | 2.80x |
+| `cat file \| jq -r '.commit.collection' \| sort \| uniq -c \| sort -nr \| head -n 10` | Linux aarch64 Docker, 4 vCPU / 4 GiB, 64 MiB Bluesky JSONL slice, serial `jq`, default jobs | 574.73 ms | 499.51 ms | 1.15x |
 
-Values are rounded. Launch fixture speedups are shell median divided by `pj` median; suite speedups are median paired shell/`pj` ratios from the report.
+Values are rounded. Launch fixture speedups are shell median divided by `pj` median; suite speedups are pair-medians (the median of per-round paired shell/`pj` ratios, not the ratio of median times) from the report.
 
-The committed corpus suite checked 44 headline cells per `pj` mode (9 pipelines across 4 input sizes, plus `analysis-sum` at 4 sizes in cold and warm JIT cache modes) on two hosts. On Linux Docker, 114 of 132 `pj` headline rows were faster than `/bin/sh -c`, 17 were slower, and 1 was inconclusive. On macOS local, 129 were faster and 3 were slower. The [benchmark report](docs/reports/benchmark-suite.md) lists every row with its 95% CI, CPU ratio, regression, and raw sample. The [benchmark runbook](benchmarks/README.md) documents the Docker lane, pinned corpora, and data provenance.
+The committed 2026-12-29 corpus suite checked 44 headline cells × 3 `pj` arms (`pj_serial`, `pj_j4`, `pj_default`) = 132 `pj` headline rows plus 44 shell baseline rows per host. Linux aarch64 Docker is the primary host (native `linux/arm64`, 4 vCPU / 4 GiB): 115 `pj` headline rows were faster, 17 regression, 0 inconclusive; `pj_default` rows: 40 faster, 4 regression. macOS arm64 local is the secondary host: 128 faster, 3 regression, 1 inconclusive; `pj_default` rows: 42 faster, 1 inconclusive, 1 regression. x86_64 is covered by CI parity/smoke only; this snapshot has no x86_64 timing lane and makes no x86_64 timing claim. The [benchmark report](docs/reports/benchmark-suite.md) lists every row with its 95% CI, CPU ratio, regression, and raw sample. The [benchmark runbook](benchmarks/README.md) documents the Docker lane, pinned corpora, and data provenance.
 
-`pj` is one static binary for macOS and Linux on arm64 and x86_64. It requires no `gcc`, `clang`, LLVM, or FTLC install at build, install, or run time (`cargo install` still needs Rust). Cranelift compiles Tier 2 `awk` sum kernels in-process and caches them under `~/.cache/pipejoin/` or `PIPEJOIN_CACHE_DIR`.
+`pj` is one self-contained binary for macOS and Linux on arm64 and x86_64: Linux builds are static musl; macOS builds link system libraries and are ad-hoc signed, so Gatekeeper may require approval on first run. It requires no `gcc`, `clang`, LLVM, or FTLC install at build, install, or run time (`cargo install` still needs Rust). Cranelift compiles Tier 2 `awk` sum kernels in-process and caches them under `~/.cache/pipejoin/` or `PIPEJOIN_CACHE_DIR`.
 
 ## Why Pipejoin
 
@@ -36,28 +36,26 @@ The target workloads are log search, line counts, JSONL projections, and sort/un
 
 ### Agents and subagents
 
-Point the agent shell runner at `pj-sh` or `pj-bash` with `export SHELL=/full/path/to/pj-sh` and `export LC_ALL=C`. Calls shaped like `$SHELL -c '<pipeline>'` use `pj` only when every stage is statically supported. Every other call, flag, locale, or input profile runs the real `/bin/sh` or `/bin/bash` with the original arguments. The 7-stage demo pipeline below runs as 1 process instead of 7; `--explain` reports 6 forks eliminated and 6 OS-pipe copies eliminated.
+Recommended for bash agents: point the shell runner at `pj-bash` with `export SHELL=/full/path/to/pj-bash` and scope `LC_ALL=C` to the agent or command (for example `LC_ALL=C pj-bash -c '<pipeline>'`). `pj-sh` is `/bin/sh`, which is dash on Ubuntu; use it only for POSIX-shell callers. Calls shaped like `$SHELL -c '<pipeline>'` use `pj` only when every stage is statically supported. Every other call, flag, locale, or input profile runs the real `/bin/sh` or `/bin/bash` with the original arguments. The 7-stage demo pipeline below runs as 1 process instead of 7; `--explain` reports 6 forks eliminated and 6 OS-pipe copies eliminated.
 
 ### Interactive shells
 
-Hooks for zsh 5.x, bash 4.0 or newer, and fish route eligible lines through `pj` while preserving aliases, functions, builtins, keywords, and pipefail semantics. macOS `/bin/bash` 3.2 has no interactive hook; use a newer bash, the wrappers, or explicit `pj`. Hooks and installers never edit rc files.
+Hooks for zsh 5.x, bash 4.0 or newer, and fish route eligible lines through `pj` while preserving history, pipefail/errexit guards, and safe aliases. Safe aliases are same-command `--color=auto`/`--colour=auto`/`--color=never`/`--colour=never` forms: `auto` aliases fuse only on non-final stages (piped output), and final-stage `auto` aliases skip. Unsafe aliases, functions, builtins, keywords, and missing commands skip with one concise stderr reason after `pj shell-eligible` succeeds; blank or ineligible lines stay silent. macOS `/bin/bash` 3.2 has no interactive hook; use a newer bash, the wrappers, or explicit `pj`. Hooks and installers never edit rc files.
 
 Pipejoin does not speed up arbitrary shell syntax, regex `grep`, `sed` substitutions, complex `jq` filters, or other `awk` programs; those go to the host shell or host tools. Small, streamed, binary, and multiple-file inputs run serial or fall back. In the pinned 20-trajectory SWE-bench coding-agent snapshot, 0 of 722 commands were statically eligible. Read the [benchmark report](docs/reports/benchmark-suite.md) before treating `pj` as a general coding-agent speedup.
 
 ## 60-second demo
 
-These commands work after [installing](#install) `pj`. They create a ~9.6 MiB regular log file, show the plan, run the pipeline, and compare with the shell. The demo uses the C locale envelope (`LC_ALL=C`); see [Locale gate](#locale-gate).
+These commands work after [installing](#install) `pj`. They create a 9.6 MB (9.17 MiB) regular log file, show the plan, run the pipeline, and compare with the shell. Expect roughly 4x wall-clock speedup on the demo pipeline (host-dependent; the 16-core launch snapshot shows ~11x with default jobs). The demo uses the C locale envelope (`LC_ALL=C`); scope it to the commands if you do not want `LC_ALL=C` to affect other tools in the shell; see [Locale gate](#locale-gate) and [Full activation](#full-activation).
 
 ```sh
-export LC_ALL=C
+LC_ALL=C awk 'BEGIN { for (i = 1; i <= 250000; i++) print "10.0.0." (i % 250) " GET /api/orders/" (i % 100) " 200 1024" }' > /tmp/pj-demo.log
 
-awk 'BEGIN { for (i = 1; i <= 250000; i++) print "10.0.0." (i % 250) " GET /api/orders/" (i % 100) " 200 1024" }' > /tmp/pj-demo.log
+LC_ALL=C pj --explain --jobs 4 -- "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 5"
 
-pj --explain --jobs 4 -- "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 5"
+LC_ALL=C pj --jobs 4 -- "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 5"
 
-pj --jobs 4 -- "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 5"
-
-time sh -c "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 5"
+time LC_ALL=C sh -c "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 5"
 ```
 
 Real `--explain` output for that command on macOS (Darwin 25.6.0 arm64):
@@ -90,13 +88,13 @@ Parallel: enabled (jobs=4, prefix=stages 2-3, parallel_sort=stages 4,6, threshol
 
 ### Release install script
 
+Install `curl` first if it is missing (for example `sudo apt-get update && sudo apt-get install -y curl` on Ubuntu/Debian), then run:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cyrusradfar/pipejoin/main/scripts/install.sh | sh
 ```
 
-The script detects macOS/Linux and arm64/x86_64, downloads the matching `pipejoin-0.1.1-<target>.tar.gz` and its `.sha256` from the GitHub Release, verifies SHA-256, installs `pj` to `${PJ_INSTALL_DIR:-$HOME/.local/bin}`, and creates `pj-sh` and `pj-bash` symlinks to `pj`. It never edits rc files. It prints the PATH and activation next steps.
-
-If `~/.local/bin` is not in `PATH`, add it before using `pj` or the shell hook:
+The script detects macOS/Linux and arm64/x86_64, downloads the matching `pipejoin-0.1.2-<target>.tar.gz` and its `.sha256` from the GitHub Release, verifies SHA-256, installs `pj` to `${PJ_INSTALL_DIR:-$HOME/.local/bin}`, and creates `pj-sh` and `pj-bash` symlinks to `pj`. It never edits rc files. It prints the PATH and activation next steps. Add `~/.local/bin` to `PATH` before using `pj`, `pj-sh`, or `pj-bash`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -105,7 +103,7 @@ export PATH="$HOME/.local/bin:$PATH"
 Environment overrides:
 
 - `PJ_INSTALL_DIR` target directory (default `$HOME/.local/bin`).
-- `PJ_VERSION` release version (default `0.1.1`).
+- `PJ_VERSION` release version (default `0.1.2`).
 - `PJ_RELEASE_BASE_URL` release download base URL (default `https://github.com/cyrusradfar/pipejoin/releases/download/v$PJ_VERSION`). A `file://` URL to a local fake release layout is also supported for offline testing.
 
 ### Homebrew (in-repo formula)
@@ -132,9 +130,53 @@ ln -s "$(command -v pj)" "$HOME/.local/bin/pj-bash"
 
 `cargo install` only installs `pj`; the two `ln -s` commands create the wrapper symlinks. crates.io publication is post-MVP.
 
+## Full activation
+
+Installation installs `pj`, `pj-sh`, and `pj-bash`; it does not change your shell. Use one of these full-activation recipes so the shell or agent finds the binaries, fuses in the C locale envelope, and routes eligible lines through the hook.
+
+**curl install (Ubuntu/Debian prerequisite: `sudo apt-get update && sudo apt-get install -y curl` if curl is missing):**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cyrusradfar/pipejoin/main/scripts/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
+# C locale is required for fusion. Side effects: LC_ALL=C also changes
+# collation/date/number behavior of other tools in this shell. Keep it scoped
+# with `LC_ALL=C pj -- '...'` if you do not want a shell-wide locale.
+export LC_ALL=C
+
+# Interactive hook (choose zsh, bash >= 4, or fish)
+eval "$(pj init zsh)"
+# eval "$(pj init bash)"
+# pj init fish | source
+```
+
+The matching wrapper paths are `~/.local/bin/pj-sh` and `~/.local/bin/pj-bash` (prefix with `LC_ALL=C` when calling without exporting it). `pj-bash` is recommended for bash agents; `pj-sh` is `/bin/sh` (dash on Ubuntu).
+
+**Homebrew install:**
+
+```sh
+brew tap cyrusradfar/pipejoin https://github.com/cyrusradfar/pipejoin
+brew trust --formula cyrusradfar/pipejoin/pipejoin
+brew install cyrusradfar/pipejoin/pipejoin
+export PATH="$(brew --prefix)/bin:$PATH"   # Apple Silicon is often /opt/homebrew/bin
+export LC_ALL=C                           # see side-effect note above
+eval "$(pj init zsh)"                     # or bash/fish variants
+```
+
+**PATH + hook without a shell-wide `LC_ALL=C`:** install as above, add `~/.local/bin` or `$(brew --prefix)/bin` to `PATH`, and add the hook line. The hook stays unfused until a C/POSIX locale is active (`export LC_ALL=C` or per-command `LC_ALL=C pj -- '...'`); in other locales, `pj` delegates the whole pipeline to `/bin/sh -c` for host parity.
+
+Scoped C-locale examples (no shell-wide side effects):
+
+```sh
+LC_ALL=C pj -- "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
+LC_ALL=C pj-bash -c "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
+LC_ALL=C pj --explain -- "cat /tmp/pj-demo.log | sort | uniq -c"
+```
+
 ## Transparent activation
 
-Installation alone does not change your shell. Activation is opt-in per shell session (hook) or per caller (wrapper). Both surfaces route only pipelines that pass the static `pj shell-eligible` probe; everything else runs in the real shell unchanged.
+Installation alone does not change your shell. Activation is opt-in per shell session (hook) or per caller (wrapper). Both surfaces route only pipelines that pass the static `pj shell-eligible` probe; everything else runs in the real shell unchanged. For ready-to-run setup, see [Full activation](#full-activation).
 
 ### Interactive shell hooks
 
@@ -157,34 +199,35 @@ On Enter, hooks:
 
 1. Let blank/whitespace-only lines run normally without probing.
 2. Call `pj shell-eligible -- "$line"` with stdout/stderr captured and suppressed.
-3. Run the line normally if `PJ_DISABLE` is non-empty, the probe fails, pipefail/errexit is enabled, or any stage command resolves to an alias, function, builtin, reserved word, or non-external command in the current shell.
-4. Otherwise execute `pj -- '<line>'` with the exact raw line as one argument, preserving stdio, foreground job control, and pj's exit status.
-5. Keep your typed line in history, not a synthetic `pj -- ...` rewrite.
+3. Run the line normally if `PJ_DISABLE` is set to a non-empty value other than `0`, the probe fails, pipefail/errexit is enabled, or a stage command resolves to an unsafe shadow (function, builtin, keyword, missing command, or an alias outside the safe color-flag allowlist).
+4. Safe same-command color aliases (`--color=auto`/`--colour=auto`/`--color=never`/`--colour=never`) may fuse: `auto` only on non-final stages (piped output), final-stage TTY `auto` skips, and `never` forms fuse without the color flag. Unsafe stages skip with one concise stderr reason (for example `pj: skipped fusion: grep is an alias; run \`type grep\``) only after the probe succeeds; blank or ineligible lines stay silent.
+5. Otherwise execute `pj -- '<line>'` with the exact raw line as one argument, preserving stdio, foreground job control, and pj's exit status.
+6. Keep your typed line in history, not a synthetic `pj -- ...` rewrite.
 
 ### Wrappers for agents and scripts
 
-`pj-sh` and `pj-bash` are symlinks to `pj` and dispatch on `argv[0]`.
+`pj-sh` and `pj-bash` are symlinks to `pj` and dispatch on `argv[0]`. `pj-bash` is recommended for bash agents; `pj-sh` is `/bin/sh` (dash on Ubuntu) and is intended for POSIX-shell callers.
 
 ```sh
-pj-sh -c "cat access.log | grep '/api/orders' | wc -l"
-pj-bash -c "cat events.jsonl | jq -r '.user' | wc -l"
+LC_ALL=C pj-bash -c "cat access.log | grep '/api/orders' | wc -l"
+LC_ALL=C pj-bash -c "cat events.jsonl | jq -r '.user' | wc -l"
 ```
 
-Only the exact forms `pj-sh -c '<pipeline>'` and `pj-bash -c '<pipeline>'` (three arguments total) attempt pj dispatch. Every other form (for example `-e`, `-lc`, extra arguments, script files, interactive shells, empty or non-UTF-8 pipelines, or ineligible pipelines) executes the real host shell by absolute path (`/bin/sh` or `/bin/bash`) with the original arguments and never uses PATH lookup. `pj-bash` also passes through when `SHELLOPTS` contains `pipefail`, `BASH_ENV` is non-empty, or an eligible stage command has an exported `BASH_FUNC_<name>%%` environment entry. Use `PJ_DISABLE=1` to turn off hook and wrapper routing for a session; explicit `pj` is unaffected.
+Only the exact forms `pj-sh -c '<pipeline>'` and `pj-bash -c '<pipeline>'` (three arguments total) attempt pj dispatch. Every other form (for example `-e`, `-lc`, extra arguments, script files, interactive shells, empty or non-UTF-8 pipelines, or ineligible pipelines) executes the real host shell by absolute path (`/bin/sh` or `/bin/bash`) with the original arguments and never uses PATH lookup. `pj-bash` also passes through when `SHELLOPTS` contains `pipefail`, `BASH_ENV` is non-empty, or an eligible stage command has an exported `BASH_FUNC_<name>%%` environment entry. `PJ_DISABLE` disables hook/wrapper routing when set to any non-empty value other than `0`; unset, empty, or `0` keeps routing enabled. Explicit `pj` is unaffected.
 
-To make tools that spawn `$SHELL -c` use the wrapper:
+To make bash-based tools that spawn `$SHELL -c` use the wrapper:
 
 ```sh
-export SHELL=/full/path/to/pj-sh
+export SHELL=/full/path/to/pj-bash
 ```
 
 ### Static eligibility and limits
 
-- `pj shell-eligible [--] '<pipeline>'` uses static lexing and adapters only. It exits 0 and prints one stage command name per line only for a simple pipeline (not whole fallback) with at least two stages, every stage statically supported, and zero statically opaque stages. Otherwise it exits 1 with no stdout. Usage errors exit 2. It never probes input, reads files, spawns processes or workers, compiles JIT code, touches the cache, or executes stages.
+- `pj shell-eligible [--] '<pipeline>'` uses static lexing and adapters only. It exits 0 and prints one stage command name per line only for a simple pipeline (not whole fallback) with at least two stages, every stage statically supported, and zero statically opaque stages. Otherwise it exits 1 with no stdout, including empty or whitespace-only pipelines. Usage errors exit 2. It never probes input, reads files, spawns processes or workers, compiles JIT code, touches the cache, or executes stages.
 - Statically supported includes plain `grep`, `awk` print-field, `awk` sum, and `jq -r`; input-profile lowering may still fall back at runtime.
-- Aliases, functions, builtins, keywords, and pipefail stay authoritative in interactive shells.
+- Aliases, functions, builtins, keywords, pipefail, and errexit stay authoritative in interactive shells. Safe same-command color aliases follow the allowlist in [Interactive shell hooks](#interactive-shell-hooks).
 - macOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`. Absolute `/bin/sh` calls, multi-command scripts, and interactive shells are not intercepted. Hooks never edit rc files.
-- `PJ_DISABLE` non-empty disables hook/wrapper routing. Explicit `pj` still runs.
+- `PJ_DISABLE` disables hook/wrapper routing when set to any non-empty value other than `0`; unset, empty, or `0` routes normally. Explicit `pj` still runs.
 
 ## Supported pipelines (v0.1)
 
@@ -217,20 +260,32 @@ Literal-safe `grep` pattern rule without `-F`: the pattern is fused as a literal
 - NUL/binary and streamed inputs match host fallback output bytes and exit status, including host NUL handling.
 - `tr` classes, repeats, `-c`/`-C`/`-t`, and combined flags fall back to host `tr`.
 - Unsupported flags on supported commands fall back; pj never silently ignores a flag.
-- `pj --explain` shows every stage, tier, fusion group, eliminated forks/OS-pipe copies, fallback boundary, and the parallel plan.
+- `pj --explain` shows every stage, tier, fusion group, eliminated forks/OS-pipe copies, fallback boundary, and the parallel plan. Empty pipelines report `Whole-pipeline fallback (empty pipeline)`; non-regular inputs report `Whole-pipeline fallback (non-regular input)`.
+- `--explain` never opens non-regular paths, so FIFOs and directories return promptly; execution rechecks opened inputs safely and delegates non-regular sources to the host shell.
+- Stderr is diagnostic-only: stdout bytes and exit status are the parity contract; missing-file and jq diagnostics are formatted for humans, not guaranteed byte-identical to host stderr.
 
 ### Locale gate
 
 pj fuses only under an effective C/POSIX locale for `LC_CTYPE`, `LC_COLLATE`, and `LC_NUMERIC` (`LC_ALL` if non-empty, else the category variable, else `LANG`). Only unset/empty, `C`, or `POSIX` qualifies. `C.UTF-8` and all other locales are non-C.
 
-In a non-C locale, explicit `pj`, hooks, and wrappers delegate the whole original pipeline to `/bin/sh -c` and preserve host stdout and exit status. `--explain` reports `Whole-pipeline fallback (non-C locale)`. Benchmarks and parity tests set `LC_ALL=C`; measured speedups apply only inside the C/POSIX envelope.
+In a non-C locale, explicit `pj`, hooks, and wrappers delegate the whole original pipeline to `/bin/sh -c` and preserve host stdout and exit status. `--explain` reports `Whole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)`. Benchmarks and parity tests set `LC_ALL=C`; measured speedups apply only inside the C/POSIX envelope.
+
+`LC_ALL=C` has side effects: it also changes collation, date/number formatting, and message language of other tools in that shell. Prefer `LC_ALL=C pj -- '<pipeline>'` or `LC_ALL=C pj-bash -c '<pipeline>'` when you only want to scope fusion to one command; in CI or agents, set `LC_ALL=C` in the agent environment.
+
+### Edge-case contract
+
+- **Non-regular inputs:** directories, FIFOs, devices, sockets, and symlinks to non-regular files, plus stdin redirected from a directory, route the whole pipeline to the host shell. `--explain` returns promptly without opening them and reports `Whole-pipeline fallback (non-regular input)`. Missing files keep host stdout, exit status, and missing-file diagnostics.
+- **jq 1.7.1 parity:** strip one leading UTF-8 BOM only at absolute stream start (BOM-only input exits 0 with empty output; later BOMs are parse errors); decode raw invalid UTF-8 string bytes with jq 1.7.1 replacement rules (not Rust `from_utf8_lossy`); accept case-insensitive `nan`/`inf`/`infinity` with optional sign and NaN trailing digits, preserving numeric special semantics and lowercase infinity formatting (`NaN` -> `null`, `±Infinity` -> `±1.7976931348623157e+308`); enforce host jq's 256-slot parser depth limit in both parser and streaming scanner with rc 5 and prefix output preserved.
+- **Standard streams:** closed stdin routes stdin-backed pipelines to the host shell (`wc -l` rc 1; `wc -l | cat` matches host) while file-backed pipelines still fuse; closed stdout fails with `EBADF` only on actual output (empty output rc 0, nonempty rc 1, input untouched); closed stderr is harmless; stdout `EPIPE` exits 141 with no stderr; internal hybrid child-pipe `EPIPE` and fused `head`/`tail` early stop keep host status.
+- **Empty pipelines:** `pj -- ''` and whitespace-only pipelines run `/bin/sh -c` and exit 0 with empty stdout; `--explain` reports `Whole-pipeline fallback (empty pipeline)` under any locale; `pj shell-eligible ''` exits 1 with empty stdout.
+- **Diagnostics:** stderr is diagnostic-only and not byte-parity guaranteed; stdout bytes and exit status are the parity contract. Missing-file `cat` diagnostics use `cat: <path>: No such file or directory` (no `(os error N)` suffix); jq parse/path failures propagate once to stderr with rc 5.
 
 ### Parallelism and `--jobs`
 
 - `--jobs N` accepts an integer in `1..=256`. `1` forces the serial path. Default is `available_parallelism` capped at 32.
 - Parallel execution needs a fully supported pipeline with a single regular NUL-free input of at least 8 MiB (default thresholds, prefix and sort). Smaller, streamed, multiple-file, binary, or fallback-present pipelines run serial.
 - Serial reason precedence in `--explain`: `fallback present`, `jobs=1`, `multiple files`, `streamed input`, `small input`, `binary input`, `no chunk-safe leading stage or sort stage`.
-- Chunk-safe prefix stages: fused `grep` (including `-a`), `cut`, `awk` print-field, and `tr` translate/delete. The leading contiguous run of these stages is split into ordered chunks across workers.
+- Chunk-safe prefix stages: fused `grep` (including `-a`), `cut`, `awk` print-field, and `tr` translate/delete. The leading contiguous run of these stages is split into ordered chunks across workers; pass-through output uses zero-copy spans into shared input data, while transforming stages copy converted records into a batch-local owned arena.
 - Serial stages: `jq -r` streams, `tr -s`, `uniq`, `wc -l`, `head`, `tail`, `sed -n`, and `awk` sum. They run after the parallel prefix in order and never reorder bytes.
 - `sort` has a parallel chunk-sort and ordered k-way merge path independent of the prefix, including first-stage sort (`prefix=none`). Sort is in-memory for v0.1.
 - `awk` sum stays serial and uses a running `f64` accumulator across batches so addition order matches serial left-to-right. Formatting is host-pinned in the C locale: macOS uses BSD awk `%.30g` for integral finite values; Linux uses GNU awk `%.0f` for integral finite values and `+inf`/`-inf`/`+nan`/`-nan` for non-finite values; both use `%.6g` for fractional values. Tier 2 kernels compile with Cranelift and cache under `~/.cache/pipejoin/` (or `PIPEJOIN_CACHE_DIR`). JIT failure falls back to host `awk` without failing the pipeline.
@@ -238,28 +293,28 @@ In a non-C locale, explicit `pj`, hooks, and wrappers delegate the whole origina
 
 ## Agent and subagent workflows
 
-Agents and subagents usually call `$SHELL -c` or a wrapper directly. Point the agent shell runner at `pj-sh` or `pj-bash`:
+Agents and subagents usually call `$SHELL -c` or a wrapper directly. Use `pj-bash` for bash-based agents; `pj-sh` is `/bin/sh` (dash on Ubuntu), so use it only when the caller is POSIX-sh shaped. Scope the C locale to the command when possible:
 
 ```sh
-# Agent shell runner setup (example)
-export SHELL=/full/path/to/pj-sh
+# Recommended bash-agent shell runner setup (example)
+export SHELL=/full/path/to/pj-bash
 export LC_ALL=C
 
 # Log search and aggregation
-pj-sh -c "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 10"
+LC_ALL=C pj-bash -c "cat /tmp/pj-demo.log | grep '/api/orders' | cut -d' ' -f1 | sort | uniq -c | sort -nr | head -n 10"
 
 # JSONL projection (serial jq stream)
 printf '{"user":"a"}\n{"user":"b"}\n' > /tmp/pj-events.jsonl
-pj-bash -c "cat /tmp/pj-events.jsonl | jq -r '.user' | wc -l"
+LC_ALL=C pj-bash -c "cat /tmp/pj-events.jsonl | jq -r '.user' | wc -l"
 
 # Inspect before running, with explicit jobs
-pj --explain --jobs 4 -- "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
+LC_ALL=C pj --explain --jobs 4 -- "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
 
-# Temporary bypass for one caller
-PJ_DISABLE=1 pj-sh -c "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
+# Temporary bypass for one caller (0, unset, or empty keeps routing enabled)
+PJ_DISABLE=1 pj-bash -c "cat /tmp/pj-demo.log | grep '/api/orders' | wc -l"
 ```
 
-`pj-sh`/`pj-bash` pass any non-exact or ineligible invocation to the real `/bin/sh`/`/bin/bash`. Hooks add the same routing to interactive shells. Both honor `PJ_DISABLE`, and neither edits rc files.
+`pj-bash`/`pj-sh` pass any non-exact or ineligible invocation to the real `/bin/bash`/`/bin/sh`. Hooks add the same routing to interactive shells. Both honor `PJ_DISABLE`, and neither edits rc files.
 
 ## Benchmarks
 
@@ -267,16 +322,16 @@ Two records are committed: the launch fixture benchmark below (`just bench`) and
 
 ### Launch fixture benchmark
 
-Measured on 2026-12-26 on Apple M4 Max, macOS Darwin 25.6.0 arm64, 16 logical cores, effective jobs 16, 5 runs per median, release build. Fixtures are deterministic and gitignored under `target/fixtures/`: `access.log` 16,777,257 B, `events.jsonl` 12,582,978 B, `cold.log` 1,048,576 B (1 MiB). Timings include process startup and input-profile probing/NUL scanning.
+Measured on 2026-12-29 on Apple M4 Max, macOS Darwin 25.6.0 arm64, 16 logical cores, effective jobs 16, 5 runs per median, release build (`pj 0.1.2`). Fixtures are deterministic and gitignored under `target/fixtures/`: `access.log` 16,777,257 B, `events.jsonl` 12,582,978 B, `cold.log` 1,048,576 B (1 MiB). Timings include process startup and input-profile probing/NUL scanning.
 
 | Pipeline | shell ms | serial ms (`--jobs 1`) | parallel ms (default) | shell speedup | parallel scaling | Plan |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `orders-by-ip`: `cat access.log \| grep '/api/orders' \| cut -d' ' -f1 \| sort \| uniq -c \| sort -nr \| head -n 10` | 109.48 | 18.20 | 10.15 | 10.78x | 1.79x | enabled (prefix grep+cut, parallel sort) |
-| `status-500-upper`: `cat access.log \| tr a-z A-Z \| grep ' 500 ' \| wc -l` | 500.63 | 19.68 | 6.45 | 77.65x | 3.05x | enabled (prefix tr+grep) |
-| `awk-print-sort-unique`: `cat access.log \| awk '{print $1}' \| sort -u \| wc -l` | 265.16 | 24.04 | 18.07 | 14.67x | 1.33x | enabled (prefix awk print, parallel sort) |
-| `sort-unique-count`: `cat access.log \| sort -u \| wc -l` | 69.78 | 32.31 | 35.51 | 1.97x | 0.91x | enabled (prefix none, parallel sort) |
-| `jsonl-user-count`: `cat events.jsonl \| jq -r '.user' \| wc -l` | 142.63 | 96.67 | 96.30 | 1.48x | not reported (serial `jq -r`) | serial: no chunk-safe leading stage or sort stage |
-| `cold-1mib-orders`: `cat cold.log \| grep '/api/orders' \| wc -l` | 10.91 | 2.56 | 2.49 | 4.39x | not reported (below 8 MiB threshold) | serial: small input |
+| `orders-by-ip`: `cat access.log \| grep '/api/orders' \| cut -d' ' -f1 \| sort \| uniq -c \| sort -nr \| head -n 10` | 113.18 | 19.40 | 10.29 | 11.00x | 1.88x | enabled (prefix grep+cut, parallel sort) |
+| `status-500-upper`: `cat access.log \| tr a-z A-Z \| grep ' 500 ' \| wc -l` | 520.14 | 19.15 | 6.38 | 81.55x | 3.00x | enabled (prefix tr+grep) |
+| `awk-print-sort-unique`: `cat access.log \| awk '{print $1}' \| sort -u \| wc -l` | 278.29 | 25.04 | 17.90 | 15.54x | 1.40x | enabled (prefix awk print, parallel sort) |
+| `sort-unique-count`: `cat access.log \| sort -u \| wc -l` | 71.16 | 31.37 | 35.66 | 2.00x | 0.88x | enabled (prefix none, parallel sort) |
+| `jsonl-user-count`: `cat events.jsonl \| jq -r '.user' \| wc -l` | 144.57 | 124.99 | 123.75 | 1.17x | not reported (serial `jq -r`) | serial: no chunk-safe leading stage or sort stage |
+| `cold-1mib-orders`: `cat cold.log \| grep '/api/orders' \| wc -l` | 11.11 | 2.47 | 2.44 | 4.55x | not reported (below 8 MiB threshold) | serial: small input |
 
 Notes:
 
@@ -288,24 +343,26 @@ Notes:
 
 ### Pinned-corpus benchmark suite
 
-The agent benchmark suite measures pinned external corpora (Loghub Hadoop/OpenSSH/BGL, OPUS OpenSubtitles, JSONBench Bluesky) with 7 timed rounds, 2 warmups, paired ratios, and 95% bootstrap CIs. The committed 2026-12-27 snapshot has two hosts, never pooled:
+The agent benchmark suite measures pinned external corpora (Loghub Hadoop/OpenSSH/BGL, OPUS OpenSubtitles, JSONBench Bluesky) with 7 timed rounds, 2 warmups, paired ratios, and 95% bootstrap CIs. The committed 2026-12-29 snapshot has two hosts, never pooled:
 
 | Host | Run | Role | Headline `pj` rows | Faster | Regression | Inconclusive |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux aarch64 Docker (4 vCPU / 4 GiB, Ubuntu 24.04 snapshot) | `docker-20261227T092411Z` | primary | 132 | 114 | 17 | 1 |
-| Darwin arm64 local (Apple M4 Max, 16 cores) | `local-20261227t092528` | secondary | 132 | 129 | 3 | 0 |
+| Linux aarch64 Docker (native `linux/arm64`, 4 vCPU / 4 GiB, Ubuntu 24.04 snapshot) | `docker-20261229T194352Z` | primary | 132 | 115 | 17 | 0 |
+| Darwin arm64 local (Apple M4 Max, 16 cores) | `local-20261229t194130` | secondary | 132 | 128 | 3 | 1 |
+
+Host disclosure: Linux aarch64 Docker is the primary host (native `linux/arm64`); macOS arm64 local is the secondary host; x86_64 is covered by CI parity/smoke only. This snapshot has no x86_64 timing lane and makes no x86_64 timing claim. Per host, the 132 `pj` headline rows are 44 headline cells × 3 `pj` arms (`pj_serial`, `pj_j4`, `pj_default`), plus 44 shell baseline rows; `pj_default` has 44 rows per host (Linux: 40 faster, 4 regression; macOS: 42 faster, 1 inconclusive, 1 regression). Ratios are pair-medians (the median of per-round paired shell/`pj` ratios, not the ratio of median times).
 
 The Linux Docker run is primary because it pins the OS snapshot, package versions, GNU tools, 4 vCPU, 4 GiB memory, network isolation, and container-local inputs. The macOS run is a secondary host and produces larger ratios: BSD tools and per-process startup are slower than the Linux GNU baseline.
 
-The report lists regressions under "Where pj does not help". The main clusters are rare literal `grep` on subtitles (`search-text-rare`, 0.48x to 0.81x on Docker), serial `search-log-topk` and `analysis-distinct` (0.74x to 0.79x on Docker), cold Tier 2 `analysis-sum` at 16 KiB, and `search-log-count` serial on the 64 MiB slice (0.90x).
+The report lists regressions under "Where pj does not help". The main clusters on Docker are rare literal `grep` on subtitles (`search-text-rare`, 0.48x to 0.80x), serial `search-log-topk` (0.73x to 0.75x) and `analysis-distinct` (0.71x to 0.76x) on larger slices, cold Tier 2 `analysis-sum` at 16 KiB, and `search-log-count` serial on the 64 MiB slice (0.90x). macOS regressions are cold Tier 2 `analysis-sum` at 16 KiB; `analysis-jsonl-distinct` on the 64 MiB slice with `pj_default` is inconclusive. The 16 MiB Linux BGL `grep -Fv ERROR | wc -l` row improved to 4.23 ms default (2.80x shell) versus 5.39 ms `--jobs 1` (2.22x shell), reflecting the v0.1.2 zero-copy span batch path.
 
-The report also gives a modeled coding-agent lane. Measured per 1,000 eligible calls, `pj_serial` saves a median 0.52 s wall and 2.48 s CPU; `pj_j4` saves 0.94 s wall and 2.46 s CPU. The pinned 20-trajectory SWE-bench snapshot had 0 statically eligible commands (0/722), so the live A/B stop rule is stop and modeled 1,000-task savings are negative. No token or LLM cost savings are claimed.
+The report also gives a modeled coding-agent lane. Measured per 1,000 eligible calls, `pj_serial` saves a median 0.50 s wall and 2.53 s CPU; `pj_j4` saves 0.91 s wall and 2.53 s CPU. The pinned 20-trajectory SWE-bench snapshot had 0 statically eligible commands (0/722), so the live A/B stop rule is stop and modeled 1,000-task savings are negative. No token or LLM cost savings are claimed.
 
 Links and reproduction:
 
 - Full report with per-host tables, CIs, fallback and self-test views, workload provenance, and methodology: [`docs/reports/benchmark-suite.md`](docs/reports/benchmark-suite.md).
-- Raw runs and aggregates: [`benchmarks/results/`](benchmarks/results/) (`docker-20261227T092411Z`, `local-20261227t092528`, `census-2026-12-27`, `replay-2026-12-27`, `calc-2026-12-27`).
-- Chart-ready export: [`manifest.json`](benchmarks/exports/export-218940442df1/manifest.json), [`DATA_DICTIONARY.md`](benchmarks/exports/export-218940442df1/DATA_DICTIONARY.md), [`charts.json`](benchmarks/exports/export-218940442df1/charts.json).
+- Raw runs and aggregates: [`benchmarks/results/`](benchmarks/results/) (`docker-20261229T194352Z`, `local-20261229t194130`, `census-2026-12-27`, `replay-2026-12-29`, `calc-2026-12-29`).
+- Chart-ready export: [`manifest.json`](benchmarks/exports/export-d3066068247a/manifest.json), [`DATA_DICTIONARY.md`](benchmarks/exports/export-d3066068247a/DATA_DICTIONARY.md), [`charts.json`](benchmarks/exports/export-d3066068247a/charts.json).
 - Runbook, Docker lane, and corpus licenses: [`benchmarks/README.md`](benchmarks/README.md).
 
 Reproduce:
@@ -324,12 +381,13 @@ just bench-suite-export --check
 The reference is the live host `/bin/sh -c '<pipeline>'` oracle under `LC_ALL=C` on the same raw input bytes. Comparison is stdout bytes plus exit status only; stderr is diagnostic-only and not byte-parity guaranteed. No pj-generated golden files are used.
 
 - Every differential case runs with both regular-file input and pipe (streamed stdin) input.
-- Random inputs cover text, binary/NUL, invalid UTF-8, CRLF, missing trailing newline, long lines, empty input, multiple files, JSON value streams (JSONL, concatenated, pretty-printed, malformed), numeric sort fields, and tail/tr/sed edge inputs.
+- Random inputs cover text, binary/NUL, invalid UTF-8, CRLF, missing trailing newline, long lines, empty input, multiple files, JSON value streams (JSONL, concatenated, pretty-printed, malformed, BOM, invalid UTF-8, special literals, depth boundaries), numeric sort fields, and tail/tr/sed edge inputs.
 - Random supported pipelines cover every operator (`tail`, `tr`, `sed -n`, `jq -r`), fused chains, profile-lowered fallback, partial fallback, whole fallback, and Tier 2 `awk` sum including order-sensitive multi-batch values.
 - Jobs matrix: fully supported pipelines run with `--jobs 1`, default, and `--jobs 4`; all must match each other and the host. Deterministic fixtures at or above 8 MiB cover `grep` plain and `-a`, `cut`, `awk` print, `tr` translate and `-d`, parallel sort including first-stage sort (`prefix=none`), serial `jq`, and `grep | jq` ordered-prefix pipelines.
-- `--explain` path assertions verify fused stages, tiers, fallback boundaries, counts, `Parallel: enabled` (prefix and `prefix=none` sort), every serial reason and precedence order, and non-C locale fallback. A silently lowered stage fails the explain assertions.
-- `just parity` runs the deterministic offline seeded differential suite. It performs no network access.
-- `just parity-full` runs a larger seeded differential pass plus the pinned upstream corpus. Snapshots are fetched into gitignored `target/corpus/`, verified by SHA-256 before use, and fail closed on checksum mismatch or missing assets. Adapted suites: GNU coreutils Perl test tables, GNU grep BRE/ERE tables, GNU awk test programs, jq 1.7.1 `jq.test`, and JSONTestSuite parsing fixtures. Upstream expected output is never used as an oracle; failures report suite, reference, file, case id, pipeline, mode, statuses, and an escaped byte diff.
+- Feedback edge matrix: directory and stdin-directory inputs, FIFO explain/execution with bounded timeouts, jq BOM/invalid UTF-8/NaN/Infinity/depth/prefix cases, closed stdin/stdout/stderr (empty and nonempty output), stdout EPIPE exit 141 without stderr, hybrid early exit, empty pipeline, missing-file stderr, and jq parse/path stderr. All new cases are bounded with process-group kill + drain and a hanging-pipeline self-test; `old_bash` is macOS-qualified and no CI test is skipped.
+- `--explain` path assertions verify fused stages, tiers, fallback boundaries, counts, `Parallel: enabled` (prefix and `prefix=none` sort), every serial reason and precedence order, non-C locale fallback with `hint: export LC_ALL=C to fuse`, and empty/non-regular input fallback details. A silently lowered stage fails the explain assertions.
+- `just parity` runs the deterministic offline seeded differential suite with 99 fixed cases plus seeded random cases. It performs no network access.
+- `just parity-full` runs a larger seeded differential pass plus the pinned upstream corpus. Snapshots are fetched into gitignored `target/corpus/`, verified by SHA-256 before use, and fail closed on checksum mismatch or missing assets. Adapted suites: GNU coreutils Perl test tables, GNU grep BRE/ERE tables, GNU awk test programs, jq 1.7.1 `jq.test`, and JSONTestSuite parsing fixtures. The corpus lane is compiled behind the `parity-corpus` feature and asserts host `jq 1.7.1`; upstream expected output is never used as an oracle; failures report suite, reference, file, case id, pipeline, mode, statuses, and an escaped byte diff.
 - Corpus manifest, licenses, adaptation rules, skip lists, and measured case counts: [`docs/parity-corpus.md`](docs/parity-corpus.md).
 
 Commands:
@@ -360,7 +418,7 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 
 ## Contributing
 
-Pipejoin is source-available under the MIT + NO CLAUDE license (MITNC-1.0), and the architecture is built for community-added commands, flags, and passes. The [mission board](docs/missions.md) lists PR-sized coverage gaps with scope, dependencies, and parity checks. Pick a mission, open an issue with its ID, and send a PR.
+Pipejoin is source-available under the [MIT + NO CLAUDE license (MITNC-1.0)](LICENSE-MITNC), not OSI open source, and the architecture is built for community-added commands, flags, and passes. The [mission board](docs/missions.md) lists PR-sized coverage gaps with scope, dependencies, and parity checks. Pick a mission, open an issue with its ID, and send a PR.
 
 - Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the manual claim/ack workflow, issue template, branch naming, parity test expectations, and gates.
 - Read [`AGENTS.md`](AGENTS.md), [`docs/missions.md`](docs/missions.md), and [`docs/adr/0001-init-vision.md`](docs/adr/0001-init-vision.md).
@@ -371,13 +429,13 @@ Pipejoin is source-available under the MIT + NO CLAUDE license (MITNC-1.0), and 
 ## Limitations and roadmap
 
 - Scope is the v0.1 supported surface above. Full regex `grep`, `sed` substitution, complex `jq` filters, `awk` expressions, `rg`, and arbitrary tools fall back to the host shell.
-- Fused speedups apply inside the C/POSIX locale envelope. Outside it, pj delegates the whole pipeline to `/bin/sh -c` for host parity.
+- Fused speedups apply inside the C/POSIX locale envelope. Outside it, pj delegates the whole pipeline to `/bin/sh -c` for host parity and `--explain` reports the non-C hint.
 - Parallel execution applies only to fully supported pipelines with a single regular NUL-free input of at least 8 MiB. Small, streamed, binary, multiple-file, and fallback inputs run serial.
 - `jq -r` streams stay serial. `sort` is in-memory for v0.1; external sort is a roadmap item.
 - Tier 2 v0.1 has one `awk` numeric-sum form with a running `f64` accumulator; more Tier 2 expressions are roadmap items. On Linux, Tier 2 `awk` formatting targets GNU awk; hosts whose `awk` is mawk may differ for extreme integral values and inf/nan.
 - Interactive hooks support zsh 5.x, bash >= 4.0, and fish. macOS `/bin/bash` 3.2 has no interactive hook. Wrappers handle only exact single-pipeline `-c`; absolute `/bin/sh` invocations and multi-command scripts are not intercepted. Hooks and installers never edit rc files.
-- The in-repo Homebrew formula, cargo install from git, and v0.1.1 release artifacts are verified at launch. crates.io publication is post-MVP.
+- The in-repo Homebrew formula, cargo install from git, and v0.1.2 release artifacts are verified at launch (macOS builds are ad-hoc signed; Gatekeeper may require approval). crates.io publication is post-MVP.
 
 ## License
 
-Licensed under the canonical [MIT + NO CLAUDE license (MITNC-1.0)](LICENSE-MITNC). Commercial use is permitted for all non-Excluded Parties. Excluded Parties include Anthropic, its affiliates, and systems acting for them. See [`LICENSE-MITNC`](LICENSE-MITNC).
+Pipejoin is source-available under the [MIT + NO CLAUDE license (MITNC-1.0)](LICENSE-MITNC), not OSI open source. Commercial use is permitted for all non-Excluded Parties. Excluded Parties include Anthropic, its affiliates, and systems acting for them. See [`LICENSE-MITNC`](LICENSE-MITNC).
