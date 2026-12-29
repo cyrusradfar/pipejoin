@@ -1,6 +1,6 @@
 //! Deterministic multi-host Markdown report generated from validated datasets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -340,6 +340,69 @@ fn modeled_range_summary(calc: &Table) -> Result<String, String> {
         }
     }
     Ok(parts.join("; "))
+}
+
+fn default_arm_outcomes(dataset: &Dataset) -> (usize, usize, String) {
+    let rows: Vec<&ResultRow> = dataset
+        .results
+        .iter()
+        .filter(|row| row.case_class == "headline" && row.arm == "pj_default")
+        .collect();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut eligible = 0;
+    for row in rows.iter().filter(|row| row.headline_eligible == 1) {
+        eligible += 1;
+        *counts.entry(row.outcome.as_str()).or_insert(0) += 1;
+    }
+    let outcomes = ["faster", "inconclusive", "regression"]
+        .iter()
+        .map(|label| format!("{label}={}", counts.get(label).copied().unwrap_or(0)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (rows.len(), eligible, outcomes)
+}
+
+fn render_scope_disclosure(out: &mut String, datasets: &[Dataset]) {
+    out.push_str("**Host disclosure:** Linux aarch64 Docker is the primary host (native `linux/arm64`, 4 vCPU / 4 GiB); macOS arm64 local is the secondary host; x86_64 is covered by CI parity/smoke only. This snapshot has no x86_64 timing lane and makes no x86_64 timing claim.\n\n");
+    out.push_str("**Per-arm disclosure:**\n");
+    for dataset in datasets {
+        let cells: BTreeSet<(&str, &str, &str)> = dataset
+            .results
+            .iter()
+            .filter(|row| row.case_class == "headline")
+            .map(|row| {
+                (
+                    row.case_id.as_str(),
+                    row.slice_id.as_str(),
+                    row.jit_cache_mode.as_str(),
+                )
+            })
+            .collect();
+        let pj_rows = dataset
+            .results
+            .iter()
+            .filter(|row| row.case_class == "headline" && row.arm.starts_with("pj_"))
+            .count();
+        let shell_rows = dataset
+            .results
+            .iter()
+            .filter(|row| row.case_class == "headline" && row.arm == "shell")
+            .count();
+        let (default_rows, eligible, outcomes) = default_arm_outcomes(dataset);
+        let _ = writeln!(
+            out,
+            "- `{}` (`{}`): {} headline cells × 3 `pj` arms = {} `pj` headline rows; `shell` baseline rows={}; `pj_default` rows={} (headline-eligible={}: {}).",
+            dataset.host_id(),
+            meta_label(dataset),
+            cells.len(),
+            pj_rows,
+            shell_rows,
+            default_rows,
+            eligible,
+            outcomes
+        );
+    }
+    out.push('\n');
 }
 
 fn render_savings_section(out: &mut String, extras: &ReportExtras) -> Result<(), String> {
@@ -892,7 +955,7 @@ fn render_measured_table(out: &mut String, rows: &[&ResultRow]) {
 
 fn render_measured(out: &mut String, datasets: &[Dataset]) {
     out.push_str("## Measured results\n\n");
-    out.push_str("Each table is per host and segment; hosts, slices, and cache modes are never pooled. Ratios are shell / arm (higher means `pj` is faster); CI is the 95% paired percentile bootstrap interval over per-round medians. `—` means blank or not applicable.\n\n");
+    out.push_str("Each table is per host and segment; hosts, slices, and cache modes are never pooled. Ratios are the pair-median (the median of per-round paired shell / arm ratios, not the ratio of median times; higher means `pj` is faster); CI is the 95% paired percentile bootstrap interval over per-round paired ratios. `—` means blank or not applicable.\n\n");
     let mut wrote = false;
     for dataset in datasets {
         let _ = writeln!(
@@ -1244,6 +1307,7 @@ pub(crate) fn render_report(
         datasets.len()
     );
     render_bottom_line(&mut out, datasets, extras)?;
+    render_scope_disclosure(&mut out, datasets);
     render_savings_section(&mut out, extras)?;
     render_hosts(&mut out, datasets);
     render_measured(&mut out, datasets);

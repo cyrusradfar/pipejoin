@@ -1,0 +1,42 @@
+{
+  "export_schema_version": 1,
+  "export_id": "export-d3066068247a",
+  "run_ids": ["docker-20261229T194352Z", "local-20261229t194130"],
+  "generator_commit": "ce5d4c189ba72714bcef5bb010dea693c9887f09",
+  "claim_policy_version": "claim_policy_v1",
+  "schema_versions": {"raw": 1, "export": 1},
+  "inputs": [
+    {"path": "benchmarks/results/calc-2026-12-29/calc.tsv", "sha256": "dd5636cbd796be5ccdc5c8db8942a02e39d4d459edeeed1a6fc5a9a7a18f4102", "rows": 66},
+    {"path": "benchmarks/results/calc-2026-12-29/calc_sensitivity.tsv", "sha256": "73cf8a6313f101af9427d6d3a75dca1e1fded2c3961ed748ee9b4bea58cb11a1", "rows": 16},
+    {"path": "benchmarks/results/census-2026-12-27/census_funnel.tsv", "sha256": "a0c662a7bcf21afed70685cef82bb2077f78647c44d1d6bcf696c1120f4b838f", "rows": 6},
+    {"path": "benchmarks/results/census-2026-12-27/census_per_task.tsv", "sha256": "c7c1a66837da1093f2985b8b94b0b3a0133922c7d6c2b032b3c831d0af6a9077", "rows": 20},
+    {"path": "benchmarks/results/census-2026-12-27/census_templates.tsv", "sha256": "f3db3fa402b249df4a5ba31b794c4dc44e76d72da1017e2b034f47f9a8119ab4", "rows": 53},
+    {"path": "benchmarks/results/docker-20261229T194352Z/meta.tsv", "sha256": "442371e152e017fb69693d522063889da919cbebe913b1d84f834b71a3378695", "rows": 41},
+    {"path": "benchmarks/results/docker-20261229T194352Z/results.tsv", "sha256": "b56bfb1f0839fd319dd78ca236e834f1ec7a7ec7600ea124f1390a71e6a3fb1b", "rows": 266},
+    {"path": "benchmarks/results/docker-20261229T194352Z/samples.tsv", "sha256": "b3cbf8ef832638930a541131e82ae54af02cb2ee180439796d53179c6a0ae6ae", "rows": 1862},
+    {"path": "benchmarks/results/local-20261229t194130/meta.tsv", "sha256": "0ebf12986e0ffae778bb004517af9f7516ab20f6521f885cde6f317cb00c710e", "rows": 41},
+    {"path": "benchmarks/results/local-20261229t194130/results.tsv", "sha256": "28ede03bf5354894c5bf895c688d80c7692fb739f0e3af8904b330d530bcbed4", "rows": 266},
+    {"path": "benchmarks/results/local-20261229t194130/samples.tsv", "sha256": "a82212c7a0a6b5a464ff07cc1b2657ea0b9a7885a0e3336caf3dfa9310692489", "rows": 1862},
+    {"path": "benchmarks/results/replay-2026-12-29/replay.tsv", "sha256": "955a59dfdb0c29848647b96d69514f46f6cde51be0649e9d1db649eb0743c15f", "rows": 6},
+    {"path": "benchmarks/results/replay-2026-12-29/replay_per_task.tsv", "sha256": "02a466ca796ab5bc3e8e053dcbf837c2f023abd2584b116aec5776dffdc707d1", "rows": 120}
+  ],
+  "outputs": [
+    {"file": "DATA_DICTIONARY.md", "sha256": "433564320b1477c5393beb1adc34f8f572facfbc1fa6c631f62fb5f77ad56b3a", "rows": 0, "columns": []},
+    {"file": "assumptions.csv", "sha256": "c040a38ec6d3cef2b48dbc6328c2c956e61c283587c127ccb092b381714697ec", "rows": 13, "columns": ["schema_version", "assumption_id", "scope", "name", "value", "unit", "editable", "notes"]},
+    {"file": "cases.csv", "sha256": "5d03cd766090cdcc854204cc2ebe9c67b1dc8823ee867dd45d42be077b3ace9c", "rows": 26, "columns": ["schema_version", "case_id", "case_label", "segment", "case_class", "corpus_id", "corpus_label", "license", "attribution", "provenance", "pipeline_display", "sizes", "jit_cache_modes", "notes"]},
+    {"file": "charts.json", "sha256": "131d9f2577afd5100f54a0c1eafde88b21d46419c9533f4092f469089ba05f4c", "rows": 0, "columns": []},
+    {"file": "coverage.csv", "sha256": "410846221193220c65fdc3f81581f31ab2b694425e05c2ecc0dd3695e3ad2ce8", "rows": 532, "columns": ["schema_version", "run_id", "host_id", "case_id", "slice_id", "jit_cache_mode", "arm", "expected", "status", "skip_reason", "source_file"]},
+    {"file": "data_dictionary.json", "sha256": "8de2bfde1445d205e11827b455d12c4fb37c840e2f16470ec5b01e1bafb8be0f", "rows": 0, "columns": []},
+    {"file": "funnel.csv", "sha256": "b4bd19dfaecb97cf15c03c8af60b30cadef12dd3727b14d1d3e4cee7dfbdeeda", "rows": 6, "columns": ["schema_version", "run_id", "host_id", "source_id", "source_label", "source_kind", "lane", "stage_order", "stage_id", "stage_label", "numerator", "denominator", "proportion", "ci_low", "ci_high", "ci_method", "n_tasks", "evidence_class", "notes"]},
+    {"file": "hosts.csv", "sha256": "edda7286d0b01cfb6af5cb6f0e5a922bd3aa964c488cafab3f916224f8be5cb0", "rows": 2, "columns": ["schema_version", "run_id", "host_id", "host_label", "is_primary_host", "run_kind", "os", "kernel", "arch", "platform", "emulated", "cpu_model", "logical_cpus", "cgroup_cpu_max", "cgroup_cpuset", "cgroup_memory_max", "image_digest", "base_image_digest", "apt_snapshot", "apt_packages", "packages_lock_sha256", "tool_paths", "tool_versions", "path_env", "shell_path", "shell_version", "pj_version", "pj_sha256", "bench_suite_sha256", "git_commit", "git_dirty", "manifest_sha256", "runs", "warmups", "min_claim_runs", "bootstrap_seed", "slice_targets", "max_load", "host_headline_eligible", "started_utc", "finished_utc"]},
+    {"file": "observations.csv", "sha256": "19262fa244ef5131ca01d4ceb4b2114bb8d9a07af9666e2bef2aca74f3ceaca6", "rows": 3472, "columns": ["schema_version", "run_id", "host_id", "host_label", "is_primary_host", "host_headline_eligible", "segment", "case_id", "case_label", "pipeline_display", "corpus_id", "license", "attribution", "provenance", "slice_id", "slice_label", "slice_order", "slice_bytes", "jit_cache_mode", "arm", "arm_label", "jobs", "metric", "statistic", "value", "unit", "mad", "n", "ci_low", "ci_high", "baseline_value", "evidence_class", "outcome", "case_class", "headline_eligible", "exclusion_reason", "flags", "plan_tier", "plan_parallel", "plan_serial_reason", "plan_opaque", "plan_boundaries", "status", "skip_reason", "notes"]},
+    {"file": "per_task.csv", "sha256": "81653aa078e973b7755991350a3cc2c5d5bca82c51a9ab9305c56949b7338fa4", "rows": 20, "columns": ["schema_version", "source_id", "task_id", "mode", "instance_id", "command_count", "single_pipeline_count", "static_eligible_count", "eligible_share", "replay_fused_count", "replay_parallel_count"]},
+    {"file": "replay_per_task.csv", "sha256": "2644b8a8324074f5bd881da85dc2df7ba74f2735001a935b0891159e7decd948", "rows": 120, "columns": ["schema_version", "run_id", "host_id", "source_id", "task_id", "mode", "instance_id", "eligible_commands", "mapped_commands", "mapped_coverage", "size_class", "arm", "wall_saved_s", "cpu_saved_s", "fallback_overhead_s", "modeled_net_wall_s", "modeled_net_cpu_s", "evidence_class"]},
+    {"file": "samples.csv", "sha256": "63d515f22e759ba3ab1f19d397dbc84b20bd38c5a2ccb69e9e9e4556c1c60849", "rows": 3724, "columns": ["schema_version", "run_id", "host_id", "case_id", "segment", "slice_id", "slice_bytes", "jit_cache_mode", "arm", "round", "round_order", "shell_wall_ms", "arm_wall_ms", "wall_ratio", "shell_cpu_ms", "arm_cpu_ms", "cpu_ratio", "parity_ok", "output_bytes", "exit_code", "case_class", "evidence_class", "flags"]},
+    {"file": "scenarios.csv", "sha256": "0cfc775279fd927988c336ef53a940bd433feb6b32a28a4a9fcba3613fc45e1c", "rows": 66, "columns": ["schema_version", "run_id", "host_id", "source_id", "scope", "per_basis", "arm", "size_class", "scenario_id", "vcpu_hour_usd", "vcpus", "critical_path", "metric", "value", "unit", "evidence_class", "coverage", "formula_version", "notes"]},
+    {"file": "sensitivity.csv", "sha256": "1f93cac6d58d7b050e0f5dc99af557fa4ca2960e3cdcd4c03dbbb095efac8e30", "rows": 16, "columns": ["schema_version", "run_id", "host_id", "source_id", "lever", "arm", "low_input", "base_input", "high_input", "metric", "low_value", "base_value", "high_value", "unit", "per_basis", "evidence_class", "formula_version", "notes"]},
+    {"file": "templates.csv", "sha256": "f621faa6261df206fa430ceb0fafa2b2e5df45e99df19a6e2ca75944028d8687", "rows": 53, "columns": ["schema_version", "source_id", "rank", "template_id", "template_label", "category", "count", "share_of_commands", "share_of_pipelines"]}
+  ],
+  "data_dictionary_version": "dictionary_v1",
+  "charts_version": "charts_v1"
+}

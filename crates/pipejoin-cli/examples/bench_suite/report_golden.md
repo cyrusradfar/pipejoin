@@ -12,6 +12,11 @@
 - Modeled per-1,000-task time/compute/USD range and one-way sensitivity: pending replay and calculator (PJ-115/PJ-116).
 - Live LLM A/B: deferred (`observed` evidence lane).
 
+**Host disclosure:** Linux aarch64 Docker is the primary host (native `linux/arm64`, 4 vCPU / 4 GiB); macOS arm64 local is the secondary host; x86_64 is covered by CI parity/smoke only. This snapshot has no x86_64 timing lane and makes no x86_64 timing claim.
+
+**Per-arm disclosure:**
+- `docker-linux-arm64` (`Linux arm64 (docker, linux/arm64)`): 1 headline cells × 3 `pj` arms = 1 `pj` headline rows; `shell` baseline rows=1; `pj_default` rows=0 (headline-eligible=0: faster=0, inconclusive=0, regression=0).
+
 ## How much does this save agents?
 
 _Pending census and calculator inputs (PJ-114/PJ-115/PJ-116). Run `just bench-suite-census`, `just bench-suite-calc`, and pass `--census`/`--calc` (or commit the results directories)._
@@ -34,7 +39,7 @@ _Pending census and calculator inputs (PJ-114/PJ-115/PJ-116). Run `just bench-su
 
 ## Measured results
 
-Each table is per host and segment; hosts, slices, and cache modes are never pooled. Ratios are shell / arm (higher means `pj` is faster); CI is the 95% paired percentile bootstrap interval over per-round medians. `—` means blank or not applicable.
+Each table is per host and segment; hosts, slices, and cache modes are never pooled. Ratios are the pair-median (the median of per-round paired shell / arm ratios, not the ratio of median times; higher means `pj` is faster); CI is the 95% paired percentile bootstrap interval over per-round paired ratios. `—` means blank or not applicable.
 
 ### Linux arm64 (docker, linux/arm64) (`docker-linux-arm64`)
 

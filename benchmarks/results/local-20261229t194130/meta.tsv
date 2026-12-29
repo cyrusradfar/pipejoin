@@ -1,6 +1,6 @@
 key	value
 schema_version	1
-run_id	local-20261227t092528
+run_id	local-20261229t194130
 host_id	local-darwin-arm64
 host_label	Darwin arm64 (local)
 is_primary_host	0
@@ -25,12 +25,12 @@ tool_versions	sh=GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25);grep
 path_env	/usr/local/bin:/usr/bin:/bin
 shell_path	/bin/sh
 shell_version	GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25)
-pj_version	pj 0.1.0
-pj_sha256	7bc1e8fc37c8fd20b1fc36c4bc7a9bac3faed25466de9ab7bbd4d17da541069a
-bench_suite_sha256	2cf054d9c22e09d0e92dacf52e4e126417373e622a49bcd99484e83409be373c
-git_commit	a3569ecc43dd5c019ac31a2209cd962db0dcc95c
+pj_version	pj 0.1.2
+pj_sha256	2723a5fabe212b395857648022c93e1130467956ccd9ca65768e9fa7a965c6bd
+bench_suite_sha256	67785cac0368a0e4dca56965e3cb5ef4fa22504052911104671b4727ac4a8f76
+git_commit	ce5d4c189ba72714bcef5bb010dea693c9887f09
 git_dirty	0
-manifest_sha256	6a7f4c58eb7b8c90827b8aaf42cb1514d06936a32f67400b4aad9cc005a8e901
+manifest_sha256	9c3dcfacc2b779b5aae556a55b1f7f470eea65c7611541f3bf3f792c6365f00b
 runs	7
 warmups	2
 min_claim_runs	5
@@ -38,5 +38,5 @@ bootstrap_seed	0x504a5355495445
 slice_targets	xs=16384;s=1048576;m=16777216;l=67108864
 max_load	32.000000
 host_headline_eligible	1
-started_utc	2026-12-27T09:25:28Z
-finished_utc	2026-12-27T09:27:17Z
+started_utc	2026-12-29T19:41:30Z
+finished_utc	2026-12-29T19:43:31Z

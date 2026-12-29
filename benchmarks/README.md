@@ -5,16 +5,22 @@ committed report is [`docs/reports/benchmark-suite.md`](../docs/reports/benchmar
 
 ## Results at a glance
 
-The committed snapshot from 2026-12-27 is summarized in
+The committed snapshot from 2026-12-29 is summarized in
 [`docs/reports/benchmark-suite.md`](../docs/reports/benchmark-suite.md) and
-exported under `benchmarks/exports/export-218940442df1/`.
+exported under `benchmarks/exports/export-d3066068247a/`.
 
-- Linux Docker primary (4 vCPU, 4 GiB, Ubuntu 24.04 snapshot, pinned GNU
-  tools): 114 of 132 `pj` headline rows faster, 17 regression, 1 inconclusive;
-  top speedup 3.48x (`analysis-sum`, 16 MiB, warm JIT cache, default jobs).
-- macOS local secondary (Apple M4 Max, 16 logical cores): 129 of 132 `pj`
-  headline rows faster, 3 regression; top speedup 36.40x (`analysis-sum`,
-  64 MiB, warm JIT cache, default jobs).
+- Linux aarch64 Docker primary (native `linux/arm64`, 4 vCPU, 4 GiB, Ubuntu
+  24.04 snapshot, pinned GNU tools): 115 of 132 `pj` headline rows faster, 17
+  regression, 0 inconclusive (44 headline cells × 3 `pj` arms; `pj_default` 44
+  rows: 40 faster, 4 regression); top speedup 3.41x (`analysis-sum`, 16 MiB,
+  `pj_serial`).
+- macOS arm64 local secondary (Apple M4 Max, 16 logical cores): 128 of 132 `pj`
+  headline rows faster, 3 regression, 1 inconclusive (`pj_default` 44 rows: 42
+  faster, 1 inconclusive, 1 regression); top speedup 36.87x (`analysis-sum`,
+  64 MiB, `pj_j4`).
+- Host scope: x86_64 is covered by CI parity/smoke only; this snapshot has no
+  x86_64 timing lane and makes no x86_64 timing claim. Ratios are pair-medians
+  (median of per-round paired shell/arm ratios), not ratios of median times.
 - Coding-agent lane: 0 statically eligible commands of 722 in the pinned
   20-trajectory SWE-bench snapshot; live A/B stop rule is stop and modeled
   1,000-task savings are negative.
@@ -363,15 +369,16 @@ when supplied with `--export` (or auto-discovered under `benchmarks/exports/`).
 
 ### Committed snapshot and chart guide
 
-The current committed snapshot (`2026-12-27`) contains:
+The current committed snapshot (`2026-12-29`) contains:
 
-- Raw runs: `benchmarks/results/docker-20261227T092411Z/` (native Linux Docker
-  primary host) and `benchmarks/results/local-20261227t092528/` (macOS local
+- Raw runs: `benchmarks/results/docker-20261229T194352Z/` (native Linux Docker
+  primary host) and `benchmarks/results/local-20261229t194130/` (macOS local
   secondary host), each with `meta.tsv`, `results.tsv`, and `samples.tsv`.
 - Census, replay, and calculator aggregates:
-  `benchmarks/results/census-2026-12-27/`, `benchmarks/results/replay-2026-12-27/`,
-  and `benchmarks/results/calc-2026-12-27/`.
-- Presentation export: `benchmarks/exports/export-218940442df1/` with the tidy
+  `benchmarks/results/census-2026-12-27/` (corpus-only; unchanged by the
+  v0.1.2 rerun), `benchmarks/results/replay-2026-12-29/`, and
+  `benchmarks/results/calc-2026-12-29/`.
+- Presentation export: `benchmarks/exports/export-d3066068247a/` with the tidy
   CSV tables, `manifest.json`, `data_dictionary.json`, `DATA_DICTIONARY.md`,
   and `charts.json`.
 - Generated report: `docs/reports/benchmark-suite.md`, including the
@@ -389,7 +396,7 @@ just bench-suite-export --check
 ```
 
 Chart guide for designers (no prose parsing needed): open
-`benchmarks/exports/export-218940442df1/charts.json` and
+`benchmarks/exports/export-d3066068247a/charts.json` and
 `DATA_DICTIONARY.md`. Each chart spec names its CSV files, required columns,
 filters, encodings, notes, and guardrails: `speedup_by_size`,
 `arm_comparison`, `wall_vs_cpu_tradeoff`, `cold_vs_warm_tier2`,
