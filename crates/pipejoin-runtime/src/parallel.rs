@@ -56,33 +56,96 @@ struct Chunk {
     end: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct BatchRecord {
-    start: usize,
-    len: usize,
-    terminated: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BatchRecord {
+    Span {
+        start: usize,
+        len: usize,
+        terminated: bool,
+    },
+    Owned {
+        start: usize,
+        len: usize,
+        terminated: bool,
+    },
+}
+
+impl BatchRecord {
+    fn terminated(self) -> bool {
+        match self {
+            Self::Span { terminated, .. } | Self::Owned { terminated, .. } => terminated,
+        }
+    }
 }
 
 #[derive(Default)]
 struct Batch {
-    data: Vec<u8>,
+    owned: Vec<u8>,
     records: Vec<BatchRecord>,
+    total_bytes: usize,
 }
 
 impl Batch {
-    fn push(&mut self, bytes: &[u8], terminated: bool) {
-        let start = self.data.len();
-        self.data.extend_from_slice(bytes);
-        self.records.push(BatchRecord {
+    fn push_span(&mut self, start: usize, len: usize, terminated: bool) {
+        self.records.push(BatchRecord::Span {
             start,
-            len: bytes.len(),
+            len,
             terminated,
         });
+        self.total_bytes += len;
+    }
+
+    fn push_owned(&mut self, bytes: &[u8], terminated: bool) {
+        let start = self.owned.len();
+        self.owned.extend_from_slice(bytes);
+        let len = bytes.len();
+        self.records.push(BatchRecord::Owned {
+            start,
+            len,
+            terminated,
+        });
+        self.total_bytes += len;
     }
 
     fn is_empty(&self) -> bool {
         self.records.is_empty()
     }
+
+    fn resolve<'a>(
+        &'a self,
+        record: BatchRecord,
+        data: &'a [u8],
+    ) -> Result<&'a [u8], RuntimeError> {
+        match record {
+            BatchRecord::Span { start, len, .. } => {
+                let end = start.checked_add(len).ok_or_else(|| {
+                    RuntimeError::Internal("parallel span offset overflow".to_owned())
+                })?;
+                data.get(start..end).ok_or_else(|| {
+                    RuntimeError::Internal("parallel span outside shared data".to_owned())
+                })
+            }
+            BatchRecord::Owned { start, len, .. } => {
+                let end = start.checked_add(len).ok_or_else(|| {
+                    RuntimeError::Internal("parallel owned offset overflow".to_owned())
+                })?;
+                self.owned.get(start..end).ok_or_else(|| {
+                    RuntimeError::Internal("parallel owned record out of range".to_owned())
+                })
+            }
+        }
+    }
+}
+
+fn shared_span(data: &[u8], bytes: &[u8]) -> Option<(usize, usize)> {
+    let data_start = data.as_ptr().addr();
+    let data_end = data_start.checked_add(data.len())?;
+    let start = bytes.as_ptr().addr();
+    let end = start.checked_add(bytes.len())?;
+    if start < data_start || end > data_end {
+        return None;
+    }
+    Some((start.checked_sub(data_start)?, bytes.len()))
 }
 
 enum WorkerMessage {
@@ -104,6 +167,7 @@ struct BatchEmit<'a> {
     sender: &'a SyncSender<WorkerMessage>,
     batch: Batch,
     stop: &'a AtomicBool,
+    data: &'a [u8],
 }
 
 impl BatchEmit<'_> {
@@ -127,8 +191,12 @@ impl Emit for BatchEmit<'_> {
         if self.stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.batch.push(record.bytes, record.terminated);
-        if self.batch.data.len() >= PREFIX_BATCH_BYTES {
+        if let Some((start, len)) = shared_span(self.data, record.bytes) {
+            self.batch.push_span(start, len, record.terminated);
+        } else {
+            self.batch.push_owned(record.bytes, record.terminated);
+        }
+        if self.batch.total_bytes >= PREFIX_BATCH_BYTES {
             self.flush()?;
         }
         Ok(())
@@ -251,6 +319,7 @@ fn run_chunk(
         sender: &context.sender,
         batch: Batch::default(),
         stop: context.stop,
+        data: context.data,
     };
     let slice = &context.data[chunk.start..chunk.end];
     let scan_result = scan_slice(slice, |record| {
@@ -331,14 +400,15 @@ enum FeedOutcome {
 
 fn feed_batch(
     batch: &Batch,
+    data: &[u8],
     serial: &mut Option<FusedChain>,
     sink: &mut dyn Emit,
 ) -> Result<FeedOutcome, RuntimeError> {
-    for record in &batch.records {
-        let slice = &batch.data[record.start..record.start + record.len];
+    for &record in &batch.records {
+        let slice = batch.resolve(record, data)?;
         let op_record = Record {
             bytes: slice,
-            terminated: record.terminated,
+            terminated: record.terminated(),
         };
         if let Some(chain) = serial.as_mut() {
             match chain.push(op_record, sink) {
@@ -378,6 +448,7 @@ fn collect_parallel(
     worker_count: usize,
     chunks_len: usize,
     mut serial_chain: Option<FusedChain>,
+    data: &[u8],
     sink: &mut dyn Emit,
     stop: &AtomicBool,
 ) -> Result<Collected, RuntimeError> {
@@ -394,7 +465,7 @@ fn collect_parallel(
         loop {
             match receiver.recv() {
                 Ok(WorkerMessage::Batch(batch)) => {
-                    match feed_batch(&batch, &mut serial_chain, sink) {
+                    match feed_batch(&batch, data, &mut serial_chain, sink) {
                         Ok(FeedOutcome::Continue) => {}
                         Ok(FeedOutcome::Stop) => {
                             stopped = true;
@@ -571,6 +642,7 @@ fn execute_parallel_attempt(
             worker_count,
             chunks.len(),
             serial_chain,
+            data,
             sink,
             &stop,
         );
@@ -746,5 +818,108 @@ mod unit_tests {
     fn batch_flushes_at_target_size_and_channel_is_bounded() {
         assert_eq!(PREFIX_BATCH_BYTES, 256 * 1024);
         assert_eq!(PREFIX_CHANNEL_BATCHES, 2);
+    }
+
+    #[test]
+    fn shared_span_classifies_full_data_offsets() {
+        let data = b"alpha\nbeta\n";
+        assert_eq!(shared_span(data, &data[0..5]), Some((0, 5)));
+        assert_eq!(shared_span(data, &data[6..10]), Some((6, 4)));
+        assert_eq!(shared_span(data, b"scratch"), None);
+    }
+
+    #[test]
+    fn batch_resolves_mixed_span_and_owned_records() {
+        let data = b"alpha\nbeta\n";
+        let mut batch = Batch::default();
+        batch.push_span(0, 5, true);
+        batch.push_owned(b"XYZ", true);
+        batch.push_span(6, 4, false);
+        assert_eq!(batch.total_bytes, 12);
+        assert_eq!(
+            batch.records[1],
+            BatchRecord::Owned {
+                start: 0,
+                len: 3,
+                terminated: true
+            }
+        );
+        assert_eq!(
+            batch.records[2],
+            BatchRecord::Span {
+                start: 6,
+                len: 4,
+                terminated: false
+            }
+        );
+        assert_eq!(
+            batch.resolve(batch.records[0], data).expect("span"),
+            b"alpha"
+        );
+        assert_eq!(
+            batch.resolve(batch.records[1], data).expect("owned"),
+            b"XYZ"
+        );
+        assert_eq!(
+            batch.resolve(batch.records[2], data).expect("span"),
+            b"beta"
+        );
+        assert!(
+            batch
+                .resolve(
+                    BatchRecord::Span {
+                        start: 8,
+                        len: 4,
+                        terminated: false
+                    },
+                    data
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn batch_emit_mixes_spans_and_owned_records_without_copying_spans() {
+        let data = b"alpha\nbeta\n";
+        let (sender, receiver) = sync_channel(4);
+        let stop = AtomicBool::new(false);
+        let mut emit = BatchEmit {
+            sender: &sender,
+            batch: Batch::default(),
+            stop: &stop,
+            data,
+        };
+        emit.emit(Record {
+            bytes: &data[0..5],
+            terminated: true,
+        })
+        .expect("emit span");
+        emit.emit(Record {
+            bytes: b"scratch",
+            terminated: false,
+        })
+        .expect("emit owned");
+        emit.flush().expect("flush");
+        drop(sender);
+        let WorkerMessage::Batch(batch) = receiver.recv().expect("batch") else {
+            panic!("expected batch");
+        };
+        assert_eq!(batch.owned, b"scratch");
+        assert_eq!(
+            batch.records,
+            vec![
+                BatchRecord::Span {
+                    start: 0,
+                    len: 5,
+                    terminated: true
+                },
+                BatchRecord::Owned {
+                    start: 0,
+                    len: 7,
+                    terminated: false
+                }
+            ]
+        );
+        assert_eq!(batch.total_bytes, 12);
     }
 }

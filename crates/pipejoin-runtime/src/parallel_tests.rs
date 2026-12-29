@@ -172,6 +172,29 @@ fn chunk_safe_operators_and_combined_prefixes_match_serial_and_host() {
 }
 
 #[test]
+fn mixed_span_and_owned_prefix_batches_match_serial_and_host() {
+    let mut data = Vec::new();
+    for index in 0..600 {
+        if index % 7 == 0 {
+            data.extend_from_slice(b"ERROR:parse:line\n");
+        } else {
+            data.extend_from_slice(b"alpha:ok:line\n");
+        }
+    }
+    for pipeline in [
+        "grep -Fv ERROR",
+        "grep -Fv ERROR | wc -l",
+        "tr a-z A-Z | grep ALPHA",
+        "cut -d: -f2",
+        "cut -d: -f2 | grep ok",
+        "awk '{print $1}'",
+        "tr a-z A-Z | cut -d: -f1",
+    ] {
+        assert_parallel_matches(pipeline, &data);
+    }
+}
+
+#[test]
 fn serial_vs_parallel_identity_for_awk_print_and_long_records() {
     let mut data = Vec::new();
     for index in 0..25 {
