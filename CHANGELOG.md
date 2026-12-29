@@ -17,6 +17,7 @@ All notable changes to Pipejoin are recorded here.
 ### Changed
 
 - Version bumped to 0.1.2; workspace, installer default, tests, and docs track 0.1.2.
+- `blake3` cache hashing uses the pure-Rust implementation, so builds do not compile C or assembly.
 - `PJ_DISABLE` treats unset, empty, or `0` as enabled; any other non-empty value disables hook/wrapper routing. Explicit `pj` is unaffected.
 - Interactive hooks use shell-specific shadowing checks (bash `BASH_ALIASES`/`declare -F`/`type -a`, zsh `whence`, fish generated-body verification), allow only safe same-command `--color=auto|never` / `--colour=auto|never` aliases with non-final/final rules, and print one concise skip reason only after `pj shell-eligible` succeeds.
 - Non-C locale explain output is now `Whole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)`; exact fixtures and benchmark plans are updated.
