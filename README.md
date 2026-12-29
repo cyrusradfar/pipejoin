@@ -337,7 +337,7 @@ just verify         # check + parity smoke + release build
 
 ## Architecture
 
-Design and constraints: [`docs/design/launch-mvp.md`](docs/design/launch-mvp.md) and [`docs/init-vision.md`](docs/init-vision.md).
+Design and constraints: [`docs/adr/0001-init-vision.md`](docs/adr/0001-init-vision.md).
 
 The workspace has six crates:
 
@@ -356,7 +356,7 @@ Core rules: side effects stay at the runtime boundary; IR and passes are pure; u
 
 Pipejoin is open source under the MIT + NO CLAUDE license (MITNC-1.0) or Apache-2.0, and the architecture is built for community-added commands, flags, and passes. The [mission board](docs/missions.md) lists PR-sized coverage gaps with scope, dependencies, and parity checks. Pick a mission, open an issue with its ID, and send a PR.
 
-- Read [`AGENTS.md`](AGENTS.md), [`docs/missions.md`](docs/missions.md), [`docs/design/launch-mvp.md`](docs/design/launch-mvp.md), and [`docs/init-vision.md`](docs/init-vision.md).
+- Read [`AGENTS.md`](AGENTS.md), [`docs/missions.md`](docs/missions.md), and [`docs/adr/0001-init-vision.md`](docs/adr/0001-init-vision.md).
 - Add a command as an adapter in `pipejoin-ops` plus an operator/lowering path; add a parity case for host behavior and explain assertions for the plan.
 - Run `just check`, `just parity`, `just parity-full`, and `just verify` before opening a PR. Complexity ceiling is strictly below 10; no `.unwrap()`/`.expect()` in production paths.
 - Parity expectations come from the live host oracle or structural explain assertions, never committed pj-generated goldens.

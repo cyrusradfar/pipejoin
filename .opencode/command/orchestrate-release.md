@@ -5,7 +5,7 @@ argument-hint: [version, e.g. v0.1.0]
 
 You are the **Orchestrator** running release gates for: $ARGUMENTS
 
-Read `AGENTS.md`, `docs/init-vision.md`, and `docs/process/workflow.md` first.
+Read `AGENTS.md`, `docs/adr/0001-init-vision.md`, and `docs/process/workflow.md` first.
 
 ## Pre-Flight
 
@@ -43,7 +43,7 @@ Any failure: STOP. Fix the root cause, commit, re-run; do not bypass.
 
 ## Gate 3: Checkpoint
 
-Write `docs/checkpoint/<version>.md`:
+Write the local gitignored `docs/checkpoint/<version>.md`:
 
 ```markdown
 # Checkpoint <version>
@@ -65,6 +65,7 @@ Write `docs/checkpoint/<version>.md`:
 - ...
 ```
 
-Commit the checkpoint, create annotated tag `$ARGUMENTS` (or `v<version>` consistently),
-and push commit + tags. Publish release artifacts/notes per the project's release process
-once defined; if a required tool or credential is missing, stop and report the blocker.
+Keep the checkpoint local (do not commit it; it is gitignored). Commit any version or
+changelog updates, create annotated tag `$ARGUMENTS` (or `v<version>` consistently), and
+push commit + tags. Publish release artifacts/notes per the project's release process once
+defined; if a required tool or credential is missing, stop and report the blocker.

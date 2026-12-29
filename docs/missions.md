@@ -10,10 +10,10 @@ issue with its ID, and send a PR. Unsupported forms stay on host fallback until
 a mission lands, so coverage grows without making existing pipelines less safe.
 
 - Architecture and constraints: [`AGENTS.md`](../AGENTS.md) and
-  [`docs/init-vision.md`](init-vision.md)
+  [`docs/adr/0001-init-vision.md`](adr/0001-init-vision.md)
 - Current supported surface: [`README.md`](../README.md#supported-pipelines-v01)
-- Post-MVP direction: [`docs/design/launch-mvp.md`](design/launch-mvp.md) section 8
 - Benchmark evidence: [`docs/reports/benchmark-suite.md`](reports/benchmark-suite.md)
+- Design decisions: durable decisions become ADRs under [`docs/adr/`](adr/); local design notes under `docs/design/` are ephemeral and gitignored
 - Last reviewed: 2026-12-27
 
 ## Where we are
@@ -43,15 +43,15 @@ The target is broader coverage in five areas:
    issue for that ID, and state that you are taking it. For design missions,
    agree on the design before writing implementation code.
 3. Branch from `main` as `mission/m-xx-short-name`. Read `AGENTS.md`, the linked
-   design sections, and the existing operator tests before editing.
+   ADRs, the mission issue, and the existing operator tests before editing.
 4. Write the failing test first, implement the smallest change, then run the
    gates. Keep the PR scoped to one mission; if it grows past 3 SP, split it and
    add follow-up rows here or in the issue.
 5. Open the PR with title `M-xx: <title>` and `Closes #<issue>`. Include the
    parity evidence, fallback cases, and any `--explain` change in the body.
-6. Update the supported table in `README.md`, the relevant design doc, and
-   `CHANGELOG.md` under `Unreleased`. Add benchmark-suite cases only when the new
-   form changes a measured pipeline or plan.
+6. Update the supported table in `README.md` and `CHANGELOG.md` under
+   `Unreleased`. Add an ADR when the change alters architecture or constraints.
+   Add benchmark-suite cases only when the new form changes a measured pipeline or plan.
 
 Story points (SP) match the repo convention: 1 SP is a small isolated flag or
 test, 3 SP is one focused PR. Story points are not time estimates.
@@ -498,8 +498,9 @@ bounded operator form.
 ## Wave 2: design first, then implement
 
 These missions need a short design PR or a runtime change before code. Start
-with the design mission, record the decision in the issue or a design doc, then
-split implementation into the follow-up missions below.
+with the design mission, record the decision in the issue (and in an ADR under
+`docs/adr/` when it changes architecture or constraints), then split
+implementation into the follow-up missions below.
 
 ### Regex and expressions
 
@@ -511,8 +512,8 @@ split implementation into the follow-up missions below.
   fallback boundaries, and how unsupported patterns stay on host `grep`.
 - Prove: list the first implementation slice and its parity corpus; include
   non-goals (for example backreferences or locale classes if you exclude them).
-  Get maintainer agreement in the issue or a `docs/design/` note before M-40.
-- Start: `docs/design/`, `crates/pipejoin-ops/src/grep.rs`,
+  Get maintainer agreement in the issue before M-40.
+- Start: `crates/pipejoin-ops/src/grep.rs`,
   `crates/pipejoin-ir/src/lib.rs`.
 
 #### M-40 - implement the first reviewed `grep` regex slice
@@ -535,7 +536,7 @@ split implementation into the follow-up missions below.
 - Prove: define the first implementation slice, parity cases, and non-goals.
   Reuse the engine decision from M-39 instead of introducing a second regex
   policy.
-- Start: `crates/pipejoin-ops/src/sed.rs`, `docs/design/`.
+- Start: `crates/pipejoin-ops/src/sed.rs`.
 
 #### M-42 - design Tier 2 arithmetic expression IR
 
@@ -546,7 +547,7 @@ split implementation into the follow-up missions below.
 - Prove: define the first implementation slice, parity cases across macOS BSD
   awk and Linux GNU awk, and non-goals. Include cold/warm cache tests in the
   plan.
-- Start: `docs/design/`, `crates/pipejoin-ir/src/lib.rs`,
+- Start: `crates/pipejoin-ir/src/lib.rs`,
   `crates/pipejoin-jit/src/`, `crates/pipejoin-runtime/src/tier2.rs`.
 
 #### M-43 - implement the first Tier 2 arithmetic slice
@@ -600,7 +601,7 @@ split implementation into the follow-up missions below.
 - Prove: a design note with rounding analysis, host formatting constraints,
   candidate plan shapes, and parity tests. Do not change the serial sum path
   until a design is accepted.
-- Start: `docs/design/`, `crates/pipejoin-jit/src/sum.rs`,
+- Start: `crates/pipejoin-jit/src/sum.rs`,
   `crates/pipejoin-ir/src/parallel.rs`.
 
 #### M-47 - design external merge sort
@@ -609,9 +610,9 @@ split implementation into the follow-up missions below.
 - Build: design spill format, chunk sizing and threshold configuration,
   temporary directory and cleanup, merge arity, stability/`-u` retention,
   explain output, and error handling. Include how host output stays exact.
-- Prove: a `docs/design/` note and issue agreement on the split into M-48,
+- Prove: a design note in the issue and agreement on the split into M-48,
   M-49, and M-50 before implementation starts.
-- Start: `docs/design/`, `crates/pipejoin-ops/src/sort.rs`,
+- Start: `crates/pipejoin-ops/src/sort.rs`,
   `crates/pipejoin-runtime/src/parallel_sort.rs`.
 
 #### M-48 - implement sort spill writer
@@ -655,10 +656,10 @@ split implementation into the follow-up missions below.
   `wc -l FILE`, `sort FILE`, and similar) becomes a pipeline source. Cover
   single vs multiple files, input profiles, locale gates, explain rows, and the
   exact host fallback topology.
-- Prove: a `docs/design/` note with a first-stage list and parity cases. Keep
+- Prove: a design note in the issue with a first-stage list and parity cases. Keep
   multiple files and multi-input commands out of the first slice unless the
   design agrees.
-- Start: `docs/design/`, `crates/pipejoin-ops/src/build.rs`,
+- Start: `crates/pipejoin-ops/src/build.rs`,
   `crates/pipejoin-ir/src/lib.rs`.
 
 #### M-52 - implement file operands for `wc -l FILE`
@@ -680,10 +681,10 @@ split implementation into the follow-up missions below.
 - Build: define a small `rg` subset with explicit flags, output format, ignore
   rules, parallel behavior, and fallback boundary. State whether parity uses a
   pinned `rg` binary in tests or a documented host version.
-- Prove: a `docs/design/` note with scope, non-goals, test strategy, and a
+- Prove: a design note in the issue with scope, non-goals, test strategy, and a
   decision on recursive vs single-file input. Do not ship partial `rg` behavior
   before the design is agreed.
-- Start: `docs/design/`, `crates/pipejoin-ops/src/adapter.rs`,
+- Start: `crates/pipejoin-ops/src/adapter.rs`,
   `crates/pipejoin-cli/tests/parity.rs`.
 
 #### M-54 - implement literal `rg` subset
@@ -704,9 +705,9 @@ split implementation into the follow-up missions below.
   (`a | b; c`, `a && b`, redirects) safely, what pj may optimize, and when the
   whole string goes to the real shell. Cover exit status, pipefail, and shell
   features that must stay authoritative.
-- Prove: a `docs/design/` note with a decision, threat cases, fallback rules,
+- Prove: a design note in the issue with a decision, threat cases, fallback rules,
   and test matrix. No hook or wrapper code changes until the design is agreed.
-- Start: `docs/design/`, `crates/pipejoin-cli/src/wrapper.rs`,
+- Start: `crates/pipejoin-cli/src/wrapper.rs`,
   `crates/pipejoin-cli/src/hooks.rs`, `crates/pipejoin-cli/src/shell.rs`.
 
 #### M-56 - design multi-input pipeline IR
@@ -715,10 +716,10 @@ split implementation into the follow-up missions below.
 - Build: explore IR and runtime changes needed for two-input commands such as
   `paste`, `comm`, and `join`. Cover source ownership, ordering, memory
   behavior, fallback bridges, and explain output.
-- Prove: a `docs/design/` note with go/no-go criteria and a first command
+- Prove: a design note in the issue with go/no-go criteria and a first command
   proposal. Implementation follows only after the design is accepted and
   split into 3 SP missions.
-- Start: `docs/design/`, `crates/pipejoin-ir/src/lib.rs`,
+- Start: `crates/pipejoin-ir/src/lib.rs`,
   `crates/pipejoin-runtime/src/`.
 
 ## Starter missions

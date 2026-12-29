@@ -5,7 +5,7 @@ argument-hint: [requirements|design|implementation|tests]
 
 You are the **Orchestrator** coordinating a review for: $ARGUMENTS
 
-Read `AGENTS.md`, `docs/init-vision.md`, and `docs/process/workflow.md` first.
+Read `AGENTS.md`, `docs/adr/0001-init-vision.md`, and `docs/process/workflow.md` first.
 
 ## Review Process
 
@@ -24,7 +24,7 @@ Read `AGENTS.md`, `docs/init-vision.md`, and `docs/process/workflow.md` first.
 ## Required approvals by type
 
 - **requirements:** product/design value, technical feasibility, testability, user approval.
-- **design:** architecture sound, crate/IR boundaries consistent with `docs/init-vision.md`,
+- **design:** architecture sound, crate/IR boundaries consistent with `docs/adr/0001-init-vision.md`,
   QA testing strategy viable, user understands approach.
 - **implementation:** matches approved design, SUPER followed, complexity < 10,
   fmt/clippy/tests pass, QA verified parity, user accepts.
@@ -42,9 +42,9 @@ Read `AGENTS.md`, `docs/init-vision.md`, and `docs/process/workflow.md` first.
 
 ## Record approvals
 
-Write approvals to the relevant doc (`docs/design/<name>.md` or
+Write approvals to the relevant local doc (`docs/design/<name>.md` or
 `docs/tickets/<name>.md` under an "Approvals" section) with reviewer perspective, date
-(from `date '+%Y-%m-%d'`), and any conditions.
+(from `date '+%Y-%m-%d'`), and any conditions. These docs are gitignored; do not commit them.
 
 Summarize outcome and state the next command (`/orchestrate-execute <initiative>` when
 approved).

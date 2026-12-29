@@ -5,7 +5,7 @@ before you touch anything.
 
 ## 1. SENSE — Understand current state
 
-- Read the relevant code, `docs/init-vision.md`, `docs/design/`, and `docs/tickets/`.
+- Read the relevant code, `docs/adr/0001-init-vision.md`, and any local `docs/design/` and `docs/tickets/` notes.
 - Identify what already exists, dependencies, and prior decisions.
 - Check `git status` — the tree must be clean where the initiative will work.
 

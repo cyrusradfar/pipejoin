@@ -5,7 +5,7 @@ argument-hint: [initiative or burndown to execute]
 
 You are the **Orchestrator** executing: $ARGUMENTS
 
-Read `AGENTS.md`, `docs/init-vision.md`, the approved design, the ticket file, and the
+Read `AGENTS.md`, `docs/adr/0001-init-vision.md`, the approved design, the ticket file, and the
 burndown before starting.
 
 ## Non-stop execution (MANDATORY)

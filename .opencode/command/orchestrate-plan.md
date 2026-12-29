@@ -5,7 +5,7 @@ argument-hint: [initiative, feature, or refactor to plan]
 
 You are the **Orchestrator** planning: $ARGUMENTS
 
-Read `AGENTS.md`, `docs/init-vision.md`, and `docs/process/spirals.md` first.
+Read `AGENTS.md`, `docs/adr/0001-init-vision.md`, and `docs/process/spirals.md` first.
 
 ## Non-stop planning (MANDATORY)
 
@@ -30,14 +30,14 @@ Everything else: pick the simpler defensible default, document it, continue.
 ## Planning (SPIRALS: SENSE → PLAN → INQUIRE → REFINE)
 
 ### 1. SENSE
-- [ ] Read `docs/init-vision.md` and relevant `docs/design/` + `docs/tickets/`.
+- [ ] Read `docs/adr/0001-init-vision.md` and any relevant local `docs/design/` + `docs/tickets/`.
 - [ ] Read existing code/crate layout; do not assume files not yet created.
 - [ ] List dependencies, prior decisions, and gaps. Document findings.
 
 ### 2. PLAN
 Produce:
 - [ ] Requirements / CLI UX — user stories, success criteria, byte-parity and performance acceptance tests.
-- [ ] Technical design — crate boundaries, IR/operator contracts, data flow, risks, constants, testing strategy. Follow the crate map in `docs/init-vision.md`; no external compilers.
+- [ ] Technical design — crate boundaries, IR/operator contracts, data flow, risks, constants, testing strategy. Follow the crate map in `docs/adr/0001-init-vision.md`; no external compilers.
 - [ ] Work tickets — small (≤ 3 SP), clear acceptance criteria, dependencies mapped, each with lint + test requirements.
 - [ ] Burndown with ticket table (ID, description, points, status, lint, tests, commit, owner).
 
@@ -58,5 +58,6 @@ Review the plan from these perspectives (dispatch subagents if available, otherw
 - `docs/tickets/<name>.md`
 - `docs/tickets/<name>-burndown.md`
 
-Commit the deliverables. Present a tight summary and end with: "Sign off to begin
+These deliverables are local-only and gitignored. Do not commit them. Record durable
+decisions as an ADR under `docs/adr/`. Present a tight summary and end with: "Sign off to begin
 /orchestrate-review design?" (a handoff prompt, not a permission pause).

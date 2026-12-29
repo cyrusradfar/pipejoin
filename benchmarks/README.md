@@ -1,8 +1,7 @@
 # Benchmark Suite
 
 Tooling, manifests, and runbooks for the Pipejoin agent benchmark suite. The
-design is [`docs/design/benchmark-suite.md`](../docs/design/benchmark-suite.md)
-and the tickets are [`docs/tickets/benchmark-suite.md`](../docs/tickets/benchmark-suite.md).
+committed report is [`docs/reports/benchmark-suite.md`](../docs/reports/benchmark-suite.md).
 
 ## Results at a glance
 

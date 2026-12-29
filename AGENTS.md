@@ -4,11 +4,11 @@ OpenCode loads this file automatically. This repo is OpenCode-only — there is 
 
 ## What this is
 
-**Pipejoin** (`pj`) is a single-binary Rust CLI that parses a Unix pipeline and executes a fused, zero-copy native program, with no external compiler toolchain. Read `docs/init-vision.md` (ADR-0001) before any design or code work — it is the source of truth for architecture, constraints, and success criteria.
+**Pipejoin** (`pj`) is a single-binary Rust CLI that parses a Unix pipeline and executes a fused, zero-copy native program, with no external compiler toolchain. Read `docs/adr/0001-init-vision.md` (ADR-0001) before any design or code work — it is the source of truth for architecture, constraints, and success criteria.
 
-Current state: launch MVP complete — v0.1.0 released 2026-12-27 (`docs/checkpoint/v0.1.0.md`; `docs/design/launch-mvp.md`, `docs/tickets/launch-mvp.md`, `docs/tickets/launch-mvp-burndown.md`; 35 tickets, 84 SP, all Done). Six-crate Cargo workspace, `justfile`, lint baseline, complexity gate, CI, release workflow, install script, and in-repo Homebrew formula (`Formula/pipejoin.rb`) exist. The launch post is deferred to the user's personal website; no `docs/launch/v0.1.0-hn.md` is in this repo.
+Current state: launch MVP complete — v0.1.0 released 2026-12-27 (35 tickets, 84 SP, all Done). Six-crate Cargo workspace, `justfile`, lint baseline, complexity gate, CI, release workflow, install script, and in-repo Homebrew formula (`Formula/pipejoin.rb`) exist. The launch post is deferred to the user's personal website and is not part of this repo.
 
-Benchmark-suite initiative complete — 19 tickets, 51 SP, all Done (`docs/design/benchmark-suite.md`, `docs/tickets/benchmark-suite.md`, `docs/tickets/benchmark-suite-burndown.md`). Tooling lives in `crates/pipejoin-cli/examples/bench_suite/` plus `benchmarks/common.rs` with pinned corpora fetch/slicing (`benchmarks/corpora.tsv`, `scripts/fetch-bench-suite-corpora.sh`), cases/plans/replay map (`benchmarks/cases.tsv`, `plans.tsv`, `replay_map.tsv`), pinned Linux Docker image and lane (`benchmarks/docker/`, `scripts/bench-suite-docker.sh`), census/replay/calculator/report/export subcommands, committed raw runs and presentation export (`benchmarks/results/`, `benchmarks/exports/export-218940442df1/`), generated report (`docs/reports/benchmark-suite.md`), and runbook (`benchmarks/README.md`). `report --check` and `export --check` are drift gates; full local/Docker lanes are not CI gates.
+Benchmark-suite initiative complete — 19 tickets, 51 SP, all Done. Tooling lives in `crates/pipejoin-cli/examples/bench_suite/` plus `benchmarks/common.rs` with pinned corpora fetch/slicing (`benchmarks/corpora.tsv`, `scripts/fetch-bench-suite-corpora.sh`), cases/plans/replay map (`benchmarks/cases.tsv`, `plans.tsv`, `replay_map.tsv`), pinned Linux Docker image and lane (`benchmarks/docker/`, `scripts/bench-suite-docker.sh`), census/replay/calculator/report/export subcommands, committed raw runs and presentation export (`benchmarks/results/`, `benchmarks/exports/export-218940442df1/`), generated report (`docs/reports/benchmark-suite.md`), and runbook (`benchmarks/README.md`). `report --check` and `export --check` are drift gates; full local/Docker lanes are not CI gates.
 
 ## Toolchain (verified 2026-12-26)
 
@@ -46,10 +46,10 @@ Every task follows **SUPER** for code and **SPIRALS** for process. Local doctrin
 
 All planning and execution goes through these commands unless the user explicitly directs otherwise:
 
-1. `/orchestrate-plan <initiative>` — run SENSE → PLAN → INQUIRE → REFINE non-stop, then write `docs/design/<name>.md`, `docs/tickets/<name>.md`, and `docs/tickets/<name>-burndown.md`. Start only on a clean tree; if dirty, stop and ask the user to commit/stash/discard.
+1. `/orchestrate-plan <initiative>` — run SENSE → PLAN → INQUIRE → REFINE non-stop, then write `docs/design/<name>.md`, `docs/tickets/<name>.md`, and `docs/tickets/<name>-burndown.md` (local-only, gitignored). Start only on a clean tree; if dirty, stop and ask the user to commit/stash/discard.
 2. `/orchestrate-review <requirements|design|implementation|tests>` — documented review and approvals before work proceeds. Record blockers and approvals; approval is a gate, not a formality.
 3. `/orchestrate-execute <initiative>` — ACT → LEARN → SCAN non-stop until every ticket is `Done` or a structural blocker stops you. One ticket = one atomic commit; update the burndown and the todo list in the same beat; run the full gate after each ticket.
-4. `/orchestrate-release <version>` — release gates, write `docs/checkpoint/<version>.md`, tag, and publish. Only after local gates and CI are green.
+4. `/orchestrate-release <version>` — release gates, write `docs/checkpoint/<version>.md` (local-only, gitignored), tag, and publish. Only after local gates and CI are green.
 5. `/developer-writer <file or text>` — review and rewrite developer-facing content (README, docs, CHANGELOG, rustdoc, CLI help) for clarity and to remove AI writing patterns. Never hand-edit generated reports, exports, or golden fixtures; change the generator and regenerate.
 
 A **structural blocker** is a fact only the user can resolve: missing/unauthenticated tool, destructive action needing confirmation, plan assumption proven false in a way that changes scope/correctness, or user interruption. Lint/test failures, minor path differences, and choices between two reasonable defaults are not blockers — pick the simpler option, document it, and continue.
@@ -57,7 +57,7 @@ A **structural blocker** is a fact only the user can resolve: missing/unauthenti
 ## Working rules
 
 - No human-time estimates. Use story points and dependency phases; tickets ≤ 3 SP (split larger ones).
-- Before acting: check `git status`, read `docs/init-vision.md` plus relevant design/tickets, and check existing code first. Reuse over rebuild.
+- Before acting: check `git status`, read `docs/adr/0001-init-vision.md` plus any relevant local design/ticket notes, and check existing code first. Reuse over rebuild.
 - Test-first per ticket: write the failing test → implement → re-run. Expected gate (once the workspace exists): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Once a `justfile` is added, use its recipes (`just check`, `just test`) instead of raw toolchain calls.
 - Never bypass safety or quality gates. Fix the root cause.
 - Run `date '+%Y-%m-%d'` before writing any date; never guess today's date.
@@ -66,10 +66,11 @@ A **structural blocker** is a fact only the user can resolve: missing/unauthenti
 
 ## Where things live
 
-- `docs/init-vision.md` — vision, architecture, success criteria (source of truth)
+- `docs/adr/` — architecture decision records; `0001-init-vision.md` is the vision, architecture, constraints, and success criteria (source of truth)
 - `docs/missions.md` — open-source mission board: PR-sized coverage missions, dependencies, claim and PR workflow
 - `docs/process/` — local SUPER / SPIRALS / workflow doctrine
-- `docs/design/`, `docs/tickets/`, `docs/checkpoint/` — designs, tickets + burndowns, release records
+- `docs/benchmarks.md`, `docs/reports/benchmark-suite.md`, `docs/parity-corpus.md` — measurement record, generated benchmark report, parity corpus notes
+- `docs/design/`, `docs/tickets/`, `docs/checkpoint/`, `docs/launch/` — ephemeral local work docs, gitignored and never committed
 - `Formula/pipejoin.rb` — in-repo Homebrew formula using published release tarballs and SHA-256 values (update URLs/hashes with each release)
 - `.opencode/command/` — the orchestration and writing slash commands
 - Workspace crates as listed above once created; do not invent crate boundaries outside the plan.

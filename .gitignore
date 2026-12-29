@@ -1,2 +1,8 @@
 /target
 .DS_Store
+
+# Ephemeral local work docs (never committed)
+/docs/design/
+/docs/tickets/
+/docs/checkpoint/
+/docs/launch/

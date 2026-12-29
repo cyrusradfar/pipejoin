@@ -8,11 +8,15 @@ The Orchestrator runs the loop; specialists review and implement.
 
 | Command | SPIRALS phase | Output |
 | --- | --- | --- |
-| `/orchestrate-plan <initiative>` | Sense → Plan → Inquire → Refine | `docs/design/<name>.md`, `docs/tickets/<name>.md`, `docs/tickets/<name>-burndown.md` |
+| `/orchestrate-plan <initiative>` | Sense → Plan → Inquire → Refine | `docs/design/<name>.md`, `docs/tickets/<name>.md`, `docs/tickets/<name>-burndown.md` (local-only, gitignored) |
 | `/orchestrate-review <type>` | Inquire / approval gate | documented approvals and blockers |
 | `/orchestrate-execute <initiative>` | Act → Learn → Scan | code, tests, atomic commits, updated burndown |
-| `/orchestrate-release <version>` | Learn / Scan + release gate | `docs/checkpoint/<version>.md`, tag, published artifacts |
+| `/orchestrate-release <version>` | Learn / Scan + release gate | `docs/checkpoint/<version>.md` (local-only, gitignored), tag, published artifacts |
 | `/developer-writer <file or text>` | Learn / closeout | clear developer docs, ADRs, release notes, README prose |
+
+Work docs under `docs/design/`, `docs/tickets/`, `docs/checkpoint/`, and `docs/launch/` are
+ephemeral and gitignored. Commit only durable docs: ADRs in `docs/adr/`, the mission board,
+process docs, benchmark records/reports, and repo READMEs.
 
 Preferred flow: plan → review → execute → release. No code changes outside an approved
 ticket unless the user explicitly directs otherwise.
@@ -23,8 +27,9 @@ Community contributors work from [`docs/missions.md`](../missions.md). Pick a mi
 open an issue with its ID, branch `mission/m-xx-short-name`, write the failing parity test
 first, and follow the mission's definition of done. Run the same gates as maintainers:
 `just check`, `just parity`, `just parity-full`, and `just verify` before opening one PR
-per mission. Design missions produce a design note before implementation starts.
-Maintainers keep the mission board and the README supported table current.
+per mission. Design missions record the design in the mission issue, or in an ADR under
+`docs/adr/` when the decision changes architecture or constraints, before implementation
+starts. Maintainers keep the mission board and the README supported table current.
 
 ## Roles (when subagents are available)
 
@@ -51,8 +56,9 @@ the user.
    needing confirmation, plan assumption proven false in a way that changes scope or
    correctness, or user interruption.
 4. Present a blocker plainly: "Blocked by X. Resuming requires Y." Not as a question.
-5. Track `docs/tickets/<name>-burndown.md` as the source of truth; the todo list mirrors it.
-   Update both in the same step and re-sync from disk after compaction/resume.
+5. Track the local gitignored `docs/tickets/<name>-burndown.md` as the source of truth; the
+   todo list mirrors it. Update both in the same step and re-sync from disk after
+   compaction/resume.
 6. Clean repo before starting work; one atomic commit per ticket; stage explicit paths.
 7. Never amend a published commit. Never bypass safety or quality gates — fix the root cause.
 
