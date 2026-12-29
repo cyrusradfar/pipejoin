@@ -1525,7 +1525,7 @@ fn check_explain_serial_reasons(ctx: &Ctx, fixtures: &LargeFixtures) {
 fn assert_locale_case(ctx: &Ctx, pipeline: &str, envs: &[(&str, &str)]) {
     let text = explain_text(ctx, pipeline, "4", envs);
     let expected_explain = format!(
-        "Pipeline: {pipeline}\nWhole-pipeline fallback (non-C locale)\nParallel: serial (reason=fallback present)\n"
+        "Pipeline: {pipeline}\nWhole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)\nParallel: serial (reason=fallback present)\n"
     );
     assert_eq!(text, expected_explain, "envs {envs:?}");
     let candidate = candidate_file(ctx, pipeline, Jobs::Default, envs);

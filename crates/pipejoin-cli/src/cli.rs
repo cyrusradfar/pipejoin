@@ -10,6 +10,8 @@ use pipejoin_runtime::{
     execute_planned, jit_sum_available, standard_stdio_state,
 };
 
+const NON_C_LOCALE_DETAIL: &str = "non-C locale; hint: export LC_ALL=C to fuse";
+
 /// Maximum worker count accepted by `--jobs`.
 pub const MAX_JOBS: u16 = 256;
 /// Default worker count cap.
@@ -401,7 +403,8 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
     }
     if !crate::locale::locale_gate(|key| std::env::var_os(key)) {
         if explain {
-            let text = crate::explain::explain_whole_fallback(pipeline, Some("non-C locale"), jobs);
+            let text =
+                crate::explain::explain_whole_fallback(pipeline, Some(NON_C_LOCALE_DETAIL), jobs);
             print!("{text}");
             return 0;
         }

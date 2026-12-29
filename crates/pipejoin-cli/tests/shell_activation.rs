@@ -596,6 +596,9 @@ fn wrapper_pj_disable_and_sh_vs_bash_guard_scope() {
             "PJ_DISABLE passthrough",
         );
         assert_eq!(disabled.stdout, b"FAKE_GREP\n");
+        let zero_env = [("PATH", path.as_str()), ("PJ_DISABLE", "0")];
+        let zero = run_str_args(wrapper, &args, &w.cache, &zero_env, None);
+        assert_eq!(zero.stdout, b"foo line\n", "PJ_DISABLE=0 routes");
     }
 
     let bash_env_file = write_file(&w.dir, "bashenv.sh", b"grep() { echo BASH_ENV_GREP; }\n");

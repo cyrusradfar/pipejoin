@@ -293,7 +293,7 @@ mod tests {
 
     const EXPLAIN_WHOLE: &str = concat!(
         "Pipeline: cat input && echo done\n",
-        "Whole-pipeline fallback (non-C locale)\n",
+        "Whole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)\n",
         "Parallel: serial (reason=fallback present)\n",
     );
 
@@ -321,7 +321,10 @@ mod tests {
             Err(error) => panic!("parse failed: {error}"),
         };
         assert!(parsed.whole_fallback);
-        assert_eq!(parsed.whole_detail, "non-C locale");
+        assert_eq!(
+            parsed.whole_detail,
+            "non-C locale; hint: export LC_ALL=C to fuse"
+        );
         assert_eq!(parsed.tier, "none");
         assert_eq!(parsed.parallel, "serial");
         assert_eq!(parsed.serial_reason, "fallback present");
@@ -401,7 +404,7 @@ mod tests {
         whole.expected_parallel = "serial".to_owned();
         whole.expected_serial_reason = "fallback present".to_owned();
         whole.expected_whole_fallback = true;
-        whole.expected_whole_detail = "non-C locale".to_owned();
+        whole.expected_whole_detail = "non-C locale; hint: export LC_ALL=C to fuse".to_owned();
         assert!(verify_expectation(&whole, &parsed, Some(1), false).is_ok());
 
         let mut jit = expectation();

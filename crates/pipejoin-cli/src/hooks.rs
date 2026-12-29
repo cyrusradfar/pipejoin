@@ -19,7 +19,7 @@ const ZSH_HOOK: &str = r#"if [[ -o interactive ]]; then
       zle .accept-line
       return
     fi
-    if [[ -n ${PJ_DISABLE:-} ]]; then
+    if [[ -n ${PJ_DISABLE:-} && ${PJ_DISABLE} != "0" ]]; then
       zle .accept-line
       return
     fi
@@ -92,7 +92,7 @@ const BASH_HOOK: &str = r#"if [[ $- == *i* ]]; then
       if [[ -z ${line//[[:space:]]/} ]]; then
         return 0
       fi
-      if [[ -n ${PJ_DISABLE:-} ]]; then
+      if [[ -n ${PJ_DISABLE:-} && ${PJ_DISABLE} != "0" ]]; then
         return 0
       fi
       if [[ -o pipefail || -o errexit ]]; then
@@ -171,7 +171,7 @@ const FISH_HOOK: &str = r#"if status is-interactive
             commandline -f execute
             return
         end
-        if set -q PJ_DISABLE; and test -n "$PJ_DISABLE"
+        if set -q PJ_DISABLE; and test -n "$PJ_DISABLE"; and test "$PJ_DISABLE" != 0
             commandline -f execute
             return
         end

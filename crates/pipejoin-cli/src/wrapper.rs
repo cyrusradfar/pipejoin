@@ -40,6 +40,10 @@ fn env_non_empty(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty())
 }
 
+fn pj_disabled(value: Option<&OsStr>) -> bool {
+    env_non_empty(value) && value != Some(OsStr::new("0"))
+}
+
 fn shellopts_has_pipefail(value: Option<&OsStr>) -> bool {
     value
         .and_then(OsStr::to_str)
@@ -77,7 +81,7 @@ where
     if args.len() != 2 || args[0].as_os_str() != OsStr::new("-c") {
         return None;
     }
-    if env_non_empty(env("PJ_DISABLE").as_deref()) {
+    if pj_disabled(env("PJ_DISABLE").as_deref()) {
         return None;
     }
     let pipeline = args[1].to_str()?;
@@ -111,7 +115,7 @@ mod tests {
     use std::ffi::{OsStr, OsString};
 
     use super::{
-        WrapperKind, env_non_empty, exported_function_present, route_pipeline,
+        WrapperKind, env_non_empty, exported_function_present, pj_disabled, route_pipeline,
         shellopts_has_pipefail, wrapper_from_argv0,
     };
 
@@ -230,6 +234,25 @@ mod tests {
             ),
             Some("cat file | wc -l".to_owned())
         );
+    }
+
+    #[test]
+    fn pj_disable_zero_enables_routing_and_other_values_disable() {
+        assert!(!pj_disabled(None));
+        assert!(!pj_disabled(Some(OsStr::new(""))));
+        assert!(!pj_disabled(Some(OsStr::new("0"))));
+        assert!(pj_disabled(Some(OsStr::new("1"))));
+        assert!(pj_disabled(Some(OsStr::new("00"))));
+        let pipeline = args(&["-c", "cat file | wc -l"]);
+        let zero = env_map(&[("PJ_DISABLE", "0")]);
+        for kind in [WrapperKind::Sh, WrapperKind::Bash] {
+            assert_eq!(
+                route_pipeline(kind, &pipeline, &zero),
+                Some("cat file | wc -l".to_owned())
+            );
+        }
+        let disabled = env_map(&[("PJ_DISABLE", "1")]);
+        assert_eq!(route_pipeline(WrapperKind::Sh, &pipeline, &disabled), None);
     }
 
     #[test]

@@ -1121,6 +1121,23 @@ fn check_pj_disable_passthrough(fixture: &HookFixture, session: &mut PtySession,
     assert_calls_empty(&fixture.calls(), "PJ_DISABLE skips probe");
     session.send(clear_disable_command(spec.kind), spec.kind);
     fixture.clear_log();
+
+    session.send(set_disable_zero_command(spec.kind), spec.kind);
+    fixture.clear_log();
+    let chunk = session.send(&line, spec.kind);
+    assert_text_contains(&chunk, "foo line", "PJ_DISABLE=0 still routes through pj");
+    assert_text_lacks(&chunk, "FAKE_GREP", "PJ_DISABLE=0 ignores PATH grep");
+    let calls = fixture.calls();
+    assert_call_present(&calls, &["--", &line], "PJ_DISABLE=0 routed execution");
+    session.send(clear_disable_command(spec.kind), spec.kind);
+    fixture.clear_log();
+}
+
+fn set_disable_zero_command(kind: ShellKind) -> &'static str {
+    match kind {
+        ShellKind::Fish => "set -gx PJ_DISABLE 0",
+        ShellKind::Zsh | ShellKind::Bash => "PJ_DISABLE=0",
+    }
 }
 
 fn set_var_command(kind: ShellKind) -> &'static str {

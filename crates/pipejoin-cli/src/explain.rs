@@ -140,7 +140,8 @@ pub(crate) fn parallel_line(plan: &ParallelPlan) -> String {
 /// Render the stable `--explain` output for a planned pipeline.
 ///
 /// `whole_detail` supplies an optional label suffix for whole-pipeline fallback
-/// (for example `"non-C locale"`), overriding any detail stored in the IR.
+/// (for example `"non-C locale; hint: export LC_ALL=C to fuse"`), overriding any
+/// detail stored in the IR.
 #[must_use]
 pub fn render_explain(
     pipeline: &str,

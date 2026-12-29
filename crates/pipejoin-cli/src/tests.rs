@@ -416,8 +416,13 @@ Parallel: serial (reason=fallback present)
             "Pipeline: cat a && grep b\nWhole-pipeline fallback\nParallel: serial (reason=fallback present)\n"
         );
         assert_eq!(
-            render_explain("cat a && grep b", &ir, Some("non-C locale"), &parallel),
-            "Pipeline: cat a && grep b\nWhole-pipeline fallback (non-C locale)\nParallel: serial (reason=fallback present)\n"
+            render_explain(
+                "cat a && grep b",
+                &ir,
+                Some("non-C locale; hint: export LC_ALL=C to fuse"),
+                &parallel
+            ),
+            "Pipeline: cat a && grep b\nWhole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)\nParallel: serial (reason=fallback present)\n"
         );
         let syntax = build_pipeline("cat a && grep b", &CommandRegistry::new());
         let text = render_explain("cat a && grep b", &syntax, None, &parallel);

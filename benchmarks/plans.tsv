@@ -20,9 +20,9 @@ self-test-multiple-files	xs	pj_default	Tier 1	1	0	0	0	serial	multiple files	0		e
 self-test-symlink-input	xs	pj_serial	Tier 1	2	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output
 self-test-symlink-input	xs	pj_j4	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
 self-test-symlink-input	xs	pj_default	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output
-self-test-non-c-locale	xs	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	whole-pipeline fallback has no Summary counters
-self-test-non-c-locale	xs	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	whole-pipeline fallback has no Summary counters
-self-test-non-c-locale	xs	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	whole-pipeline fallback has no Summary counters
+self-test-non-c-locale	xs	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	whole-pipeline fallback has no Summary counters
+self-test-non-c-locale	xs	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	whole-pipeline fallback has no Summary counters
+self-test-non-c-locale	xs	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	whole-pipeline fallback has no Summary counters
 search-log-count	xs	pj_serial	Tier 1	2	0	0	0	serial	jobs=1	0		explain	2026-12-27	reviewed explain output (PJ-106)
 search-log-count	xs	pj_j4	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output (PJ-106)
 search-log-count	xs	pj_default	Tier 1	2	0	0	0	serial	small input	0		explain	2026-12-27	reviewed explain output (PJ-106)
@@ -155,12 +155,12 @@ fallback-whole-compound	xs	pj_default	none	0	0	0	0	serial	fallback present	1		ex
 fallback-profile-nul	xs	pj_serial	Tier 1	1	0	1	2	serial	fallback present	0		explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
 fallback-profile-nul	xs	pj_j4	Tier 1	1	0	1	2	serial	fallback present	0		explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
 fallback-profile-nul	xs	pj_default	Tier 1	1	0	1	2	serial	fallback present	0		explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
-fallback-locale	xs	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
-fallback-locale	xs	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
-fallback-locale	xs	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
-fallback-locale	s	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
-fallback-locale	s	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
-fallback-locale	s	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
+fallback-locale	xs	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
+fallback-locale	xs	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
+fallback-locale	xs	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
+fallback-locale	s	pj_serial	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
+fallback-locale	s	pj_j4	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
+fallback-locale	s	pj_default	none	0	0	0	0	serial	fallback present	1	non-C locale; hint: export LC_ALL=C to fuse	explain	2026-12-27	reviewed explain output (PJ-109; assertion=explain)
 fallback-jit-fail	xs	pj_serial	Tier 2	0	1	0	0	serial	jobs=1	0		static_explain_runtime_fallback	2026-12-27	reviewed explain output (PJ-109; assertion=static_explain_runtime_fallback)
 fallback-jit-fail	xs	pj_j4	Tier 2	0	1	0	0	serial	small input	0		static_explain_runtime_fallback	2026-12-27	reviewed explain output (PJ-109; assertion=static_explain_runtime_fallback)
 fallback-jit-fail	xs	pj_default	Tier 2	0	1	0	0	serial	small input	0		static_explain_runtime_fallback	2026-12-27	reviewed explain output (PJ-109; assertion=static_explain_runtime_fallback)

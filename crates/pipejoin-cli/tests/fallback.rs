@@ -503,7 +503,7 @@ fn locale_gate_fuses_c_environments() {
 fn assert_non_c_env(pipeline: &str, cache: &Path, envs: &[(&str, &str)]) {
     let explain = explain_pj(pipeline, "4", cache, envs);
     let expected = format!(
-        "Pipeline: {pipeline}\nWhole-pipeline fallback (non-C locale)\nParallel: serial (reason=fallback present)\n"
+        "Pipeline: {pipeline}\nWhole-pipeline fallback (non-C locale; hint: export LC_ALL=C to fuse)\nParallel: serial (reason=fallback present)\n"
     );
     assert_eq!(explain, expected, "envs {envs:?}");
     let mut pj = pj_command(pipeline, cache, envs);
