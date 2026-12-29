@@ -13,6 +13,94 @@ const ZSH_HOOK: &str = r#"if [[ -o interactive ]]; then
     s=${s//\'/\'\\\'\'}
     print -rn -- "'$s'"
   }
+  _pj_skip_fusion() {
+    local command=$1 kind=$2
+    print -u2 -r -- "pj: skipped fusion: $command is $kind; run \`type $command\`"
+  }
+  _pj_alias_value_ok() {
+    local command=$1 value=$2 is_final=$3
+    local prefix="$command "
+    if [[ $value != "$prefix"* ]]; then
+      return 1
+    fi
+    local rest=${value#"$prefix"}
+    if [[ -z $rest || $rest == ' '* || $rest == *' ' || $rest == *'  '* || $rest == *[[:cntrl:]]* ]]; then
+      return 1
+    fi
+    local -a words
+    words=("${(@s: :)rest}")
+    if (( ${#words} == 0 )); then
+      return 1
+    fi
+    local word
+    local any_auto=0
+    for word in "${words[@]}"; do
+      case $word in
+        --color=auto|--colour=auto)
+          any_auto=1
+          ;;
+        --color=never|--colour=never)
+          ;;
+        *)
+          return 1
+          ;;
+      esac
+    done
+    if (( is_final && any_auto )); then
+      return 1
+    fi
+    return 0
+  }
+  _pj_classify_command() {
+    local command=$1 is_final=$2
+    local -a defs
+    # whence -a lists every definition type; aliases[...] gives the alias value.
+    defs=("${(@f)$(whence -w -a -- "$command" 2>/dev/null)}")
+    local has_alias=0 has_function=0 has_builtin=0 has_reserved=0 has_file=0
+    local alias_value=""
+    if (( $+aliases[$command] )); then
+      has_alias=1
+      alias_value=${aliases[$command]}
+    fi
+    local def kind
+    for def in "${defs[@]}"; do
+      if [[ $def != "$command: "* ]]; then
+        continue
+      fi
+      kind=${def#"$command: "}
+      case $kind in
+        alias) has_alias=1 ;;
+        function) has_function=1 ;;
+        builtin) has_builtin=1 ;;
+        reserved|keyword) has_reserved=1 ;;
+        command|hashed) has_file=1 ;;
+        *) ;;
+      esac
+    done
+    if (( has_alias )); then
+      if ! _pj_alias_value_ok "$command" "$alias_value" "$is_final"; then
+        _pj_skip_fusion "$command" "an alias"
+        return 1
+      fi
+    fi
+    if (( has_function )); then
+      _pj_skip_fusion "$command" "a function"
+      return 1
+    fi
+    if (( has_builtin )); then
+      _pj_skip_fusion "$command" "a builtin"
+      return 1
+    fi
+    if (( has_reserved )); then
+      _pj_skip_fusion "$command" "a shell keyword"
+      return 1
+    fi
+    if (( ! has_file )); then
+      _pj_skip_fusion "$command" "missing"
+      return 1
+    fi
+    return 0
+  }
   _pj_zsh_accept_line() {
     local line=$BUFFER
     if [[ -z ${line//[[:space:]]/} ]]; then
@@ -40,9 +128,16 @@ const ZSH_HOOK: &str = r#"if [[ -o interactive ]]; then
     fi
     local -a stage_commands
     stage_commands=("${(@f)output}")
+    local count=${#stage_commands[@]}
+    local index=0
     local command
     for command in "${stage_commands[@]}"; do
-      if [[ $(whence -w -- "$command") != "$command: command" ]]; then
+      index=$((index + 1))
+      local is_final=0
+      if (( index == count )); then
+        is_final=1
+      fi
+      if ! _pj_classify_command "$command" "$is_final"; then
         zle .accept-line
         return
       fi
@@ -87,6 +182,91 @@ const BASH_HOOK: &str = r#"if [[ $- == *i* ]]; then
       s=${s//\'/\'\\\'\'}
       printf "'%s'" "$s"
     }
+    _pj_skip_fusion() {
+      local command=$1 kind=$2
+      printf 'pj: skipped fusion: %s is %s; run `type %s`\n' "$command" "$kind" "$command" >&2
+    }
+    _pj_alias_value_ok() {
+      local command=$1 value=$2 is_final=$3
+      local prefix="$command "
+      if [[ $value != "$prefix"* ]]; then
+        return 1
+      fi
+      local rest=${value#"$prefix"}
+      if [[ -z $rest || $rest == ' '* || $rest == *' ' || $rest == *'  '* || $rest == *[[:cntrl:]]* ]]; then
+        return 1
+      fi
+      local -a words
+      read -r -a words <<< "$rest"
+      if (( ${#words[@]} == 0 )); then
+        return 1
+      fi
+      local word
+      local any_auto=0
+      for word in "${words[@]}"; do
+        case $word in
+          --color=auto|--colour=auto)
+            any_auto=1
+            ;;
+          --color=never|--colour=never)
+            ;;
+          *)
+            return 1
+            ;;
+        esac
+      done
+      if (( is_final && any_auto )); then
+        return 1
+      fi
+      return 0
+    }
+    _pj_classify_command() {
+      local command=$1 is_final=$2
+      local defs kind
+      defs=$(type -a -t -- "$command" 2>/dev/null)
+      local has_alias=0 has_function=0 has_builtin=0 has_keyword=0 has_file=0
+      local alias_value=""
+      if [[ -n ${BASH_ALIASES[$command]+x} ]]; then
+        has_alias=1
+        alias_value=${BASH_ALIASES[$command]}
+      fi
+      if declare -F -- "$command" >/dev/null 2>&1; then
+        has_function=1
+      fi
+      while IFS= read -r kind; do
+        case $kind in
+          alias) has_alias=1 ;;
+          function) has_function=1 ;;
+          builtin) has_builtin=1 ;;
+          keyword) has_keyword=1 ;;
+          file) has_file=1 ;;
+          *) ;;
+        esac
+      done <<< "$defs"
+      if (( has_alias )); then
+        if ! _pj_alias_value_ok "$command" "$alias_value" "$is_final"; then
+          _pj_skip_fusion "$command" "an alias"
+          return 1
+        fi
+      fi
+      if (( has_function )); then
+        _pj_skip_fusion "$command" "a function"
+        return 1
+      fi
+      if (( has_builtin )); then
+        _pj_skip_fusion "$command" "a builtin"
+        return 1
+      fi
+      if (( has_keyword )); then
+        _pj_skip_fusion "$command" "a shell keyword"
+        return 1
+      fi
+      if (( ! has_file )); then
+        _pj_skip_fusion "$command" "missing"
+        return 1
+      fi
+      return 0
+    }
     _pj_accept_line() {
       local line=$READLINE_LINE
       if [[ -z ${line//[[:space:]]/} ]]; then
@@ -107,15 +287,26 @@ const BASH_HOOK: &str = r#"if [[ $- == *i* ]]; then
       if (( probe_status != 0 )); then
         return 0
       fi
+      local -a stage_commands
+      stage_commands=()
       local command
       while IFS= read -r command; do
-        if [[ -z $command ]]; then
-          continue
-        fi
-        if [[ $(type -t -- "$command" 2>/dev/null) != "file" ]]; then
-          return 0
+        if [[ -n $command ]]; then
+          stage_commands+=("$command")
         fi
       done <<< "$output"
+      local count=${#stage_commands[@]}
+      local index=0
+      for command in "${stage_commands[@]}"; do
+        index=$((index + 1))
+        local is_final=0
+        if (( index == count )); then
+          is_final=1
+        fi
+        if ! _pj_classify_command "$command" "$is_final"; then
+          return 0
+        fi
+      done
       local quoted synthetic
       quoted=$(_pj_single_quote "$line")
       synthetic="pj -- $quoted"
@@ -164,6 +355,155 @@ const FISH_HOOK: &str = r#"if status is-interactive
         set -l s (string replace -a -- "'" "\\'" "$s" | string collect)
         printf "'%s'" "$s"
     end
+    functions -e _pj_skip_fusion 2>/dev/null
+    function _pj_skip_fusion
+        printf 'pj: skipped fusion: %s is %s; run `type %s`\n' "$argv[1]" "$argv[2]" "$argv[1]" >&2
+    end
+    functions -e _pj_flags_ok 2>/dev/null
+    function _pj_flags_ok
+        set -l flags $argv[1]
+        set -l is_final $argv[2]
+        if test -z "$flags"
+            return 1
+        end
+        if string match -q -- ' *' "$flags"
+            return 1
+        end
+        if string match -q -- '* ' "$flags"
+            return 1
+        end
+        if string match -q -- '*  *' "$flags"
+            return 1
+        end
+        set -l words (string split ' ' -- "$flags")
+        set -l any_auto 0
+        for word in $words
+            switch $word
+                case --color=auto --colour=auto
+                    set any_auto 1
+                case --color=never --colour=never
+                case '*'
+                    return 1
+            end
+        end
+        if test "$is_final" = 1; and test $any_auto = 1
+            return 1
+        end
+        return 0
+    end
+    functions -e _pj_alias_value_ok 2>/dev/null
+    function _pj_alias_value_ok
+        set -l command $argv[1]
+        set -l value $argv[2]
+        set -l is_final $argv[3]
+        set -l prefix "$command "
+        if not string match -q -- "$prefix*" "$value"
+            return 1
+        end
+        set -l plen (string length -- "$prefix")
+        set -l flags (string sub --start (math $plen + 1) -- "$value" | string collect)
+        _pj_flags_ok "$flags" "$is_final"
+    end
+    functions -e _pj_fish_alias_flags 2>/dev/null
+    function _pj_fish_alias_flags
+        set -l command $argv[1]
+        set -l lines (functions -- "$command" 2>/dev/null)
+        set -l body_lines
+        for line in $lines
+            set -l trimmed (string trim -- "$line")
+            if test -z "$trimmed"
+                continue
+            end
+            if string match -q -- '#*' "$trimmed"
+                continue
+            end
+            if string match -q -- 'function *' "$trimmed"
+                continue
+            end
+            if test "$trimmed" = end
+                continue
+            end
+            set -a body_lines "$trimmed"
+        end
+        if test (count $body_lines) -ne 1
+            return 1
+        end
+        set -l body $body_lines[1]
+        set -l base "command $command"
+        if not string match -q -- "$base *" "$body"
+            return 1
+        end
+        set -l blen (string length -- "$base")
+        set -l rest (string sub --start (math $blen + 2) -- "$body" | string collect)
+        set -l suffix ' $argv'
+        if test "$rest" = '$argv'
+            printf ''
+            return 0
+        end
+        if test "$rest" = "$suffix"
+            printf ''
+            return 0
+        end
+        if not string match -q -- "*$suffix" "$rest"
+            return 1
+        end
+        set -l stop (math (string length -- "$rest") - (string length -- "$suffix"))
+        if test $stop -lt 1
+            return 1
+        end
+        set -l flags (string sub --start 1 --end $stop -- "$rest" | string collect)
+        printf '%s' "$flags"
+        return 0
+    end
+    functions -e _pj_classify_command 2>/dev/null
+    function _pj_classify_command
+        set -l command $argv[1]
+        set -l is_final $argv[2]
+        set -l defs (type -a -t -- "$command" 2>/dev/null)
+        set -l has_function 0
+        set -l has_builtin 0
+        set -l has_file 0
+        for kind in $defs
+            switch $kind
+                case function
+                    set has_function 1
+                case builtin
+                    set has_builtin 1
+                case file
+                    set has_file 1
+                case '*'
+                    set has_builtin 1
+            end
+        end
+        set -l has_alias 0
+        if test $has_function = 1
+            set -l flags (_pj_fish_alias_flags "$command" 2>/dev/null)
+            set -l alias_status $status
+            if test $alias_status -eq 0
+                if test (count $flags) -eq 0
+                    _pj_skip_fusion "$command" "an alias"
+                    return 1
+                end
+                if not _pj_flags_ok "$flags" "$is_final"
+                    _pj_skip_fusion "$command" "an alias"
+                    return 1
+                end
+                set has_alias 1
+            else
+                _pj_skip_fusion "$command" "a function"
+                return 1
+            end
+        end
+        if test $has_builtin = 1
+            _pj_skip_fusion "$command" "a builtin"
+            return 1
+        end
+        if test $has_alias = 0; and test $has_file = 0
+            _pj_skip_fusion "$command" "missing"
+            return 1
+        end
+        return 0
+    end
     functions -e _pj_accept_line 2>/dev/null
     function _pj_accept_line
         set -l line (commandline)
@@ -185,8 +525,16 @@ const FISH_HOOK: &str = r#"if status is-interactive
             commandline -f execute
             return
         end
-        for command in $probe
-            if test (type -t -- "$command" 2>/dev/null) != file
+        set -l stage_commands $probe
+        set -l count (count $stage_commands)
+        set -l index 0
+        for command in $stage_commands
+            set index (math $index + 1)
+            set -l is_final 0
+            if test $index -eq $count
+                set is_final 1
+            end
+            if not _pj_classify_command "$command" "$is_final"
                 commandline -f execute
                 return
             end
@@ -265,5 +613,32 @@ mod tests {
         assert_eq!(hook_script("sh"), None);
         assert_eq!(hook_script(""), None);
         assert_eq!(hook_script("ZSH"), None);
+    }
+
+    fn assert_contains_all(script: &str, needles: &[&str]) {
+        for needle in needles {
+            assert!(script.contains(needle), "hook script missing {needle:?}");
+        }
+    }
+
+    #[test]
+    fn hook_scripts_use_shell_specific_safe_alias_classifiers() {
+        let zsh = hook_script("zsh").unwrap_or_else(|| panic!("missing zsh"));
+        assert!(!zsh.contains("type -t"), "zsh must not use type -t");
+        assert_contains_all(zsh, &["whence -w", "whence -a", "aliases["]);
+        let bash = hook_script("bash").unwrap_or_else(|| panic!("missing bash"));
+        assert_contains_all(bash, &["BASH_ALIASES", "declare -F", "type -a -t"]);
+        let fish = hook_script("fish").unwrap_or_else(|| panic!("missing fish"));
+        assert_contains_all(fish, &["functions --"]);
+        let common = [
+            "pj: skipped fusion:",
+            "--color=auto",
+            "--colour=auto",
+            "--color=never",
+            "--colour=never",
+        ];
+        for script in [zsh, bash, fish] {
+            assert_contains_all(script, &common);
+        }
     }
 }

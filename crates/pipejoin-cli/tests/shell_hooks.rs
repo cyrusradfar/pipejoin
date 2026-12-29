@@ -153,11 +153,15 @@ fn find_shell(kind: ShellKind) -> Option<ShellSpec> {
     Some(ShellSpec { kind, path })
 }
 
+fn shells_required() -> bool {
+    std::env::var("PJ_REQUIRE_SHELLS").is_ok_and(|value| !value.is_empty())
+}
+
 fn require_shell(kind: ShellKind) -> Option<ShellSpec> {
     let spec = find_shell(kind);
     if spec.is_none() {
         assert!(
-            !std::env::var("PJ_REQUIRE_SHELLS").is_ok_and(|value| !value.is_empty()),
+            !shells_required(),
             "required shell not found: {}",
             kind.label()
         );
@@ -259,6 +263,7 @@ fn check_init_syntax(shell: &str, script_path: &Path) {
             if let Some(zsh) = find_zsh() {
                 assert_syntax_ok(&zsh, script_path);
             } else {
+                assert!(!shells_required(), "required shell not found: zsh");
                 eprintln!("skipping zsh -n syntax check: zsh not installed");
             }
         }
@@ -269,12 +274,16 @@ fn check_init_syntax(shell: &str, script_path: &Path) {
             }
             if let Some(bash4) = find_bash4() {
                 assert_syntax_ok(&bash4, script_path);
+            } else {
+                assert!(!shells_required(), "required shell not found: bash >= 4");
+                eprintln!("skipping bash >= 4 -n syntax check: bash >= 4 not installed");
             }
         }
         "fish" => {
             if let Some(fish) = find_fish() {
                 assert_syntax_ok(&fish, script_path);
             } else {
+                assert!(!shells_required(), "required shell not found: fish");
                 eprintln!("skipping fish -n syntax check: fish not installed");
             }
         }
@@ -368,6 +377,7 @@ struct HookFixture {
     data_home: PathBuf,
     cache_home: PathBuf,
     shim_log: PathBuf,
+    shim_dir: PathBuf,
     cache_dir: PathBuf,
     input: PathBuf,
     quote_input: PathBuf,
@@ -391,6 +401,14 @@ exec __REAL_PJ__ "$@"
 
 impl HookFixture {
     fn new(tag: &str) -> Self {
+        Self::with_fake_grep(tag, true)
+    }
+
+    fn new_with_real_grep(tag: &str) -> Self {
+        Self::with_fake_grep(tag, false)
+    }
+
+    fn with_fake_grep(tag: &str, fake_grep: bool) -> Self {
         let dir = temp_dir(tag);
         let home = dir.join("home");
         let config_home = dir.join("config");
@@ -413,7 +431,9 @@ impl HookFixture {
         let real_pj = env!("CARGO_BIN_EXE_pj");
         let shim = SHIM_TEMPLATE.replace("__REAL_PJ__", &shell_quote_path(Path::new(real_pj)));
         write_executable(&shim_dir.join("pj"), &shim);
-        write_executable(&shim_dir.join("grep"), "#!/bin/sh\necho FAKE_GREP\n");
+        if fake_grep {
+            write_executable(&shim_dir.join("grep"), "#!/bin/sh\necho FAKE_GREP\n");
+        }
         let input = dir.join("input.txt");
         std::fs::write(&input, b"foo line\nbar line\n").expect("input");
         let quote_input = dir.join("quote'file name.txt");
@@ -436,6 +456,7 @@ impl HookFixture {
             data_home,
             cache_home,
             shim_log,
+            shim_dir,
             cache_dir,
             input,
             quote_input,
@@ -954,6 +975,7 @@ fn assert_probe_only(
     fixture.clear_log();
     let chunk = session.send(line, spec.kind);
     assert_text_contains(&chunk, expected, "shell-run line output");
+    assert_text_lacks(&chunk, "pj: skipped fusion:", "ineligible line is silent");
     let calls = fixture.calls();
     assert_no_routed_call(&calls, line);
     assert_call_present(
@@ -978,9 +1000,11 @@ fn check_ineligible_probe_only(fixture: &HookFixture, session: &mut PtySession, 
 
 fn check_blank_and_whitespace(fixture: &HookFixture, session: &mut PtySession, spec: &ShellSpec) {
     fixture.clear_log();
-    session.send_blank("", spec.kind);
+    let blank = session.send_blank("", spec.kind);
+    assert_text_lacks(&blank, "pj: skipped fusion:", "blank line is silent");
     assert_calls_empty(&fixture.calls(), "blank line");
-    session.send_blank("   ", spec.kind);
+    let spaces = session.send_blank("   ", spec.kind);
+    assert_text_lacks(&spaces, "pj: skipped fusion:", "whitespace line is silent");
     assert_calls_empty(&fixture.calls(), "whitespace line");
 }
 
@@ -1051,6 +1075,8 @@ fn check_alias_shadow(fixture: &HookFixture, session: &mut PtySession, spec: &Sh
     let chunk = session.send(&line, spec.kind);
     assert_text_contains(&chunk, "ALIAS_GREP", "alias shadow output");
     assert_text_lacks(&chunk, "foo line", "alias shadow not routed to pj");
+    let expected = alias_skip_reason(spec.kind, "echo ALIAS_GREP");
+    assert_single_skip_reason(&chunk, expected, "alias shadow");
     let calls = fixture.calls();
     assert_no_routed_call(&calls, "alias shadow");
     assert_call_present(&calls, &["shell-eligible", "--", &line], "alias probe");
@@ -1066,6 +1092,7 @@ fn check_function_shadow(fixture: &HookFixture, session: &mut PtySession, spec: 
     let chunk = session.send(&line, spec.kind);
     assert_text_contains(&chunk, "FUNC_GREP", "function shadow output");
     assert_text_lacks(&chunk, "foo line", "function shadow not routed to pj");
+    assert_single_skip_reason(&chunk, FUNCTION_SKIP_REASON, "function shadow");
     let calls = fixture.calls();
     assert_no_routed_call(&calls, "function shadow");
     assert_call_present(&calls, &["shell-eligible", "--", &line], "function probe");
@@ -1422,6 +1449,290 @@ fn fish_hook_safety_matrix() {
         return;
     };
     safety_matrix("fish-safety", &spec);
+}
+
+const ALIAS_SKIP_REASON: &str = "pj: skipped fusion: grep is an alias; run `type grep`";
+const FUNCTION_SKIP_REASON: &str = "pj: skipped fusion: grep is a function; run `type grep`";
+const COLOR_MARKER: &str = "\u{1b}[01;31m";
+const UNSAFE_ALIASES: [&str; 8] = [
+    "grep --color=always",
+    "grep --colour=always",
+    "grep --color",
+    "grep --color=auto ",
+    "grep --color=auto -i",
+    "grep --color=auto >/dev/null",
+    "mygrep --color=auto",
+    "grep --color=auto; echo CHAINED",
+];
+
+fn alias_skip_reason(kind: ShellKind, value: &str) -> &'static str {
+    if kind == ShellKind::Fish && !value.starts_with("grep ") {
+        FUNCTION_SKIP_REASON
+    } else {
+        ALIAS_SKIP_REASON
+    }
+}
+
+fn assert_single_skip_reason(chunk: &str, expected: &str, label: &str) {
+    let count = chunk.matches("pj: skipped fusion:").count();
+    assert_eq!(
+        count,
+        1,
+        "expected exactly one skip reason ({label}); chunk: {}",
+        chunk.escape_debug()
+    );
+    assert_text_contains(chunk, expected, label);
+}
+
+fn assert_no_skip_reason(chunk: &str, label: &str) {
+    assert_text_lacks(chunk, "pj: skipped fusion:", label);
+}
+
+fn start_real_grep_shell(tag: &str, spec: &ShellSpec) -> (HookFixture, PtySession) {
+    let mut fixture = HookFixture::new_with_real_grep(tag);
+    let session = PtySession::start(&mut fixture, spec);
+    (fixture, session)
+}
+
+fn alias_set_line(value: &str) -> String {
+    format!("alias grep={}", pipejoin_cli::shell_single_quote(value))
+}
+
+fn non_final_pipeline(fixture: &HookFixture) -> String {
+    format!(
+        "cat {} | grep foo | tr a-z A-Z",
+        shell_quote_path(&fixture.input)
+    )
+}
+
+fn restrict_path_command(kind: ShellKind, shim_dir: &Path) -> String {
+    let quoted = shell_quote_path(shim_dir);
+    match kind {
+        ShellKind::Fish => format!("set -gx PATH {quoted}"),
+        ShellKind::Zsh | ShellKind::Bash => format!("PATH={quoted}"),
+    }
+}
+
+fn check_safe_alias_nonfinal(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+    alias_value: &str,
+) {
+    session.send(&alias_set_line(alias_value), spec.kind);
+    fixture.clear_log();
+    let line = non_final_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    assert_call_present(
+        &fixture.calls(),
+        &["--", &line],
+        "safe alias non-final routed",
+    );
+    assert_no_skip_reason(&chunk, "safe alias non-final");
+    assert_text_lacks(&chunk, COLOR_MARKER, "safe alias non-final has no color");
+    assert_text_contains(&chunk, "FOO LINE", "safe alias non-final output");
+    let host = host_stdout(&line, &fixture.dir);
+    let expected = String::from_utf8_lossy(&host).trim_end().to_owned();
+    assert_text_contains(&chunk, &expected, "safe alias non-final byte parity");
+    fixture.clear_log();
+}
+
+fn check_final_auto_alias_skips(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+    alias_value: &str,
+) {
+    session.send(&alias_set_line(alias_value), spec.kind);
+    fixture.clear_log();
+    let line = eligible_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    let calls = fixture.calls();
+    assert_no_routed_call(&calls, "final auto alias skipped");
+    assert_call_present(&calls, &["shell-eligible", "--", &line], "final auto probe");
+    assert_single_skip_reason(&chunk, ALIAS_SKIP_REASON, "final auto alias");
+    if spec.kind == ShellKind::Fish {
+        assert_text_contains(&chunk, "foo line", "real grep final auto output");
+    } else {
+        assert_text_contains(&chunk, COLOR_MARKER, "real grep final auto color output");
+    }
+    fixture.clear_log();
+}
+
+fn check_final_never_alias_fuses(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+    alias_value: &str,
+) {
+    session.send(&alias_set_line(alias_value), spec.kind);
+    fixture.clear_log();
+    let line = eligible_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    assert_call_present(&fixture.calls(), &["--", &line], "final never alias routed");
+    assert_no_skip_reason(&chunk, "final never alias");
+    assert_text_lacks(&chunk, COLOR_MARKER, "final never alias has no color");
+    let host = host_stdout(&line, &fixture.dir);
+    let expected = String::from_utf8_lossy(&host).trim_end().to_owned();
+    assert_text_contains(&chunk, &expected, "final never alias byte parity");
+    fixture.clear_log();
+}
+
+fn check_unsafe_alias_skips(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+    alias_value: &str,
+) {
+    session.send(&alias_set_line(alias_value), spec.kind);
+    fixture.clear_log();
+    let line = eligible_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    let calls = fixture.calls();
+    assert_no_routed_call(&calls, "unsafe alias skipped");
+    assert_call_present(
+        &calls,
+        &["shell-eligible", "--", &line],
+        "unsafe alias probe",
+    );
+    let expected = alias_skip_reason(spec.kind, alias_value);
+    assert_single_skip_reason(&chunk, expected, "unsafe alias");
+    if alias_value.contains("=always") {
+        assert_text_contains(&chunk, COLOR_MARKER, "real grep always color output");
+    }
+    fixture.clear_log();
+}
+
+fn check_alias_and_function_shadow(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+) {
+    session.send(alias_remove(spec.kind), spec.kind);
+    session.send(function_define(spec.kind), spec.kind);
+    session.send(&alias_set_line("grep --color=auto"), spec.kind);
+    fixture.clear_log();
+    let line = non_final_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    let calls = fixture.calls();
+    assert_no_routed_call(&calls, "alias plus function skipped");
+    assert_call_present(
+        &calls,
+        &["shell-eligible", "--", &line],
+        "alias plus function probe",
+    );
+    assert_single_skip_reason(&chunk, FUNCTION_SKIP_REASON, "alias plus function");
+    assert_text_contains(&chunk, "FUNC_GREP", "alias plus function host output");
+    fixture.clear_log();
+    session.send(alias_remove(spec.kind), spec.kind);
+    session.send(function_remove(spec.kind), spec.kind);
+    fixture.clear_log();
+}
+
+fn check_fish_forged_description(
+    fixture: &HookFixture,
+    session: &mut PtySession,
+    spec: &ShellSpec,
+) {
+    let forged =
+        "function grep --description 'alias grep=grep --color=auto'; echo FORGED_GREP; end";
+    session.send(forged, spec.kind);
+    fixture.clear_log();
+    let line = eligible_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    assert_no_routed_call(&fixture.calls(), "fish forged description skipped");
+    assert_single_skip_reason(&chunk, FUNCTION_SKIP_REASON, "fish forged description");
+    assert_text_contains(&chunk, "FORGED_GREP", "fish forged function host output");
+    fixture.clear_log();
+    session.send("functions -e grep", spec.kind);
+    fixture.clear_log();
+}
+
+fn check_builtin_classification(fixture: &HookFixture, session: &mut PtySession, spec: &ShellSpec) {
+    fixture.clear_log();
+    let chunk = session.send("_pj_classify_command echo 1", spec.kind);
+    assert_text_contains(
+        &chunk,
+        "pj: skipped fusion: echo is a builtin; run `type echo`",
+        "builtin classification",
+    );
+    if spec.kind != ShellKind::Fish {
+        let keyword = session.send("_pj_classify_command if 1", spec.kind);
+        assert_text_contains(
+            &keyword,
+            "pj: skipped fusion: if is a shell keyword; run `type if`",
+            "keyword classification",
+        );
+    }
+    fixture.clear_log();
+}
+
+fn check_missing_command(fixture: &HookFixture, session: &mut PtySession, spec: &ShellSpec) {
+    session.send(
+        &restrict_path_command(spec.kind, &fixture.shim_dir),
+        spec.kind,
+    );
+    fixture.clear_log();
+    let line = eligible_pipeline(fixture);
+    let chunk = session.send(&line, spec.kind);
+    let calls = fixture.calls();
+    assert_no_routed_call(&calls, "missing command skipped");
+    assert_call_present(&calls, &["shell-eligible", "--", &line], "missing probe");
+    assert_single_skip_reason(
+        &chunk,
+        "pj: skipped fusion: cat is missing; run `type cat`",
+        "missing command",
+    );
+    fixture.clear_log();
+}
+
+fn alias_allowlist_matrix(tag: &str, spec: &ShellSpec) {
+    let (fixture, mut session) = start_real_grep_shell(tag, spec);
+    for value in ["grep --color=auto", "grep --colour=auto"] {
+        check_safe_alias_nonfinal(&fixture, &mut session, spec, value);
+        check_final_auto_alias_skips(&fixture, &mut session, spec, value);
+    }
+    for value in ["grep --color=never", "grep --colour=never"] {
+        check_final_never_alias_fuses(&fixture, &mut session, spec, value);
+    }
+    for value in UNSAFE_ALIASES {
+        check_unsafe_alias_skips(&fixture, &mut session, spec, value);
+    }
+    if spec.kind == ShellKind::Fish {
+        check_fish_forged_description(&fixture, &mut session, spec);
+    } else {
+        check_alias_and_function_shadow(&fixture, &mut session, spec);
+    }
+    check_builtin_classification(&fixture, &mut session, spec);
+    check_missing_command(&fixture, &mut session, spec);
+    session.send("true", spec.kind);
+    let status = session.exit_shell(PROMPT_TIMEOUT);
+    assert_eq!(status.code(), Some(0), "shell exit status");
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+#[test]
+fn zsh_hook_alias_allowlist_matrix() {
+    let Some(spec) = require_shell(ShellKind::Zsh) else {
+        return;
+    };
+    alias_allowlist_matrix("zsh-alias", &spec);
+}
+
+#[test]
+fn bash4_hook_alias_allowlist_matrix() {
+    let Some(spec) = require_shell(ShellKind::Bash) else {
+        return;
+    };
+    alias_allowlist_matrix("bash-alias", &spec);
+}
+
+#[test]
+fn fish_hook_alias_allowlist_matrix() {
+    let Some(spec) = require_shell(ShellKind::Fish) else {
+        return;
+    };
+    alias_allowlist_matrix("fish-alias", &spec);
 }
 
 #[test]
