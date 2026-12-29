@@ -256,6 +256,8 @@ fn shell_eligible_rejects_ineligible_pipelines_without_stdout() {
         "if true; then cat data.txt; fi",
         "cat data.txt || wc -l",
         "# comment",
+        "",
+        "   \t ",
     ];
     for pipeline in ineligible {
         assert_shell_eligible_result(&shell_eligible_args(pipeline), &cache, 1, "");
@@ -274,8 +276,6 @@ fn shell_eligible_usage_errors_exit_two() {
         &["shell-eligible", "--"],
         &["shell-eligible", "--", "cat a | wc -l", "extra"],
         &["shell-eligible", "cat a | wc -l", "extra"],
-        &["shell-eligible", ""],
-        &["shell-eligible", "   \t "],
         &["shell-eligible", "--wat"],
     ];
     for items in cases {
@@ -288,6 +288,40 @@ fn shell_eligible_usage_errors_exit_two() {
         OsString::from_vec(vec![b'c', b'a', b't', 0xff]),
     ];
     assert_shell_eligible_result(&non_utf8, &cache, 2, "");
+    assert!(cache_entries(&cache).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn empty_pipeline_runs_host_fallback_and_explains_under_any_locale() {
+    let dir = temp_dir("empty-pipe");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    for pipeline in ["", "   ", "\t\n"] {
+        let pj = run_pj(pipeline, &cache, &[], None);
+        let host = run_host("/bin/sh", pipeline, &cache, &[], None);
+        assert_same(&pj, &host, &format!("empty run {pipeline:?}"));
+        assert_eq!(code(&pj), 0);
+        assert!(pj.stdout.is_empty());
+        let expected = format!(
+            "Pipeline: {pipeline}\nWhole-pipeline fallback (empty pipeline)\nParallel: serial (reason=fallback present)\n"
+        );
+        for envs in [&[][..], &[("LC_ALL", "C.UTF-8")][..]] {
+            let explain = run_str_args(
+                &pj_path(),
+                &["--explain", "--", pipeline],
+                &cache,
+                envs,
+                None,
+            );
+            assert_eq!(code(&explain), 0, "{pipeline:?} {envs:?}");
+            assert_eq!(
+                String::from_utf8(explain.stdout).expect("utf8"),
+                expected,
+                "{pipeline:?} {envs:?}"
+            );
+        }
+    }
     assert!(cache_entries(&cache).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

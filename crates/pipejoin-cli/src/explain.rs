@@ -173,6 +173,16 @@ fn items_need_nul_scan(ir: &PipelineIr) -> bool {
 /// Plan a pipeline, probe its input profile, apply passes, and compute parallelism.
 pub(crate) fn plan_pipeline(pipeline: &str, jobs: usize) -> PlannedPipeline {
     let thresholds = ParallelThresholds::default();
+    if pipeline.trim().is_empty() {
+        let ir = PipelineIr::whole_fallback(pipeline, Some("empty pipeline".to_owned()));
+        let profile = InputProfile::Streamed;
+        let parallel = plan_parallelism(&ir, &profile, jobs, &thresholds);
+        return PlannedPipeline {
+            ir,
+            profile,
+            parallel,
+        };
+    }
     let registry = CommandRegistry::new();
     let ir = build_pipeline(pipeline, &registry);
     if ir.is_whole_fallback() {

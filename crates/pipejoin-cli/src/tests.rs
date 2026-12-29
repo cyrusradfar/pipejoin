@@ -90,8 +90,15 @@ fn missing_unknown_empty_extra_errors() {
         Err(CliError::UnknownOption("--wat".into()))
     );
     assert_eq!(parse_args(&args(&["cat", "tail"])), Err(CliError::ExtraArg));
-    assert_eq!(parse_args(&args(&["   \t"])), Err(CliError::EmptyPipeline));
-    assert_eq!(parse_args(&args(&[""])), Err(CliError::EmptyPipeline));
+    for pipeline in ["   \t", ""] {
+        assert_eq!(
+            parse_args(&args(&[pipeline])).map(|o| o.action),
+            Ok(CliAction::Run {
+                pipeline: pipeline.into(),
+                explain: false
+            })
+        );
+    }
 }
 
 #[test]
@@ -152,6 +159,17 @@ fn shell_eligible_parse_forms() {
             }
         })
     );
+    for pipeline in ["", "   \t "] {
+        assert_eq!(
+            parse_args(&args(&["shell-eligible", "--", pipeline])),
+            Ok(crate::CliOptions {
+                jobs: None,
+                action: CliAction::ShellEligible {
+                    pipeline: pipeline.into()
+                }
+            })
+        );
+    }
 }
 
 #[test]
@@ -169,10 +187,6 @@ fn shell_eligible_parse_errors() {
         Err(CliError::ExtraArg)
     );
     assert_eq!(
-        parse_args(&args(&["shell-eligible", "   "])),
-        Err(CliError::EmptyPipeline)
-    );
-    assert_eq!(
         parse_args(&args(&["shell-eligible", "--wat"])).map(|o| o.action),
         Err(CliError::UnknownOption("--wat".into()))
     );
@@ -185,6 +199,8 @@ fn shell_eligible_run_exit_codes() {
         0
     );
     assert_eq!(crate::run(&args(&["shell-eligible", "cat a"])), 1);
+    assert_eq!(crate::run(&args(&["shell-eligible", "--", ""])), 1);
+    assert_eq!(crate::run(&args(&["shell-eligible", "--", "   "])), 1);
     assert_eq!(crate::run(&args(&["shell-eligible"])), 2);
 }
 

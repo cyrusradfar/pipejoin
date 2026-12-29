@@ -64,8 +64,6 @@ pub enum CliError {
     UnknownOption(String),
     /// Invalid `--jobs` value.
     InvalidJobs(String),
-    /// Pipeline is empty or whitespace only.
-    EmptyPipeline,
     /// Pipeline is not valid UTF-8.
     NonUtf8Pipeline,
     /// Job count out of range.
@@ -83,7 +81,6 @@ impl std::fmt::Display for CliError {
             Self::ExtraArg => write!(f, "unexpected extra argument"),
             Self::UnknownOption(opt) => write!(f, "unknown option: {opt}"),
             Self::InvalidJobs(val) => write!(f, "invalid --jobs value: {val}"),
-            Self::EmptyPipeline => write!(f, "pipeline argument is empty"),
             Self::NonUtf8Pipeline => write!(f, "pipeline argument is not valid UTF-8"),
             Self::JobsOutOfRange => write!(f, "--jobs must be an integer in 1..={MAX_JOBS}"),
             Self::MissingShell => write!(f, "missing shell argument (expected zsh, bash, or fish)"),
@@ -114,6 +111,7 @@ const HELP: &str = concat!(
     "  1  shell-eligible not eligible, runtime error, or pipeline failure\n",
     "  2  usage error\n",
     "  Running a pipeline returns the pipeline's last-stage exit status.\n",
+    "  An empty or whitespace-only pipeline runs through the host shell and exits 0.\n",
 );
 
 const INIT_HELP: &str = concat!(
@@ -132,6 +130,7 @@ const SHELL_ELIGIBLE_HELP: &str = concat!(
     "\n",
     "Print one supported stage command name per line when the pipeline is statically\n",
     "eligible for shell interception; print nothing and exit 1 otherwise.\n",
+    "Empty or whitespace-only pipelines print nothing and exit 1.\n",
     "\n",
     "Exit codes:\n",
     "  0  eligible\n",
@@ -225,9 +224,6 @@ fn parse_shell_eligible(args: &[OsString]) -> Result<CliOptions, CliError> {
     let Some(pipeline) = raw.to_str().map(str::to_owned) else {
         return Err(CliError::NonUtf8Pipeline);
     };
-    if pipeline.trim().is_empty() {
-        return Err(CliError::EmptyPipeline);
-    }
     Ok(CliOptions {
         jobs: None,
         action: CliAction::ShellEligible { pipeline },
@@ -299,9 +295,6 @@ pub fn parse_args(args: &[OsString]) -> Result<CliOptions, CliError> {
     let Some(pipeline) = raw.to_str().map(str::to_owned) else {
         return Err(CliError::NonUtf8Pipeline);
     };
-    if pipeline.trim().is_empty() {
-        return Err(CliError::EmptyPipeline);
-    }
     Ok(CliOptions {
         jobs,
         action: CliAction::Run { pipeline, explain },
@@ -395,6 +388,14 @@ fn run_shell_eligible(pipeline: &str) -> i32 {
 
 pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u16>) -> i32 {
     let jobs = effective_jobs(jobs_option);
+    if pipeline.trim().is_empty() {
+        if explain {
+            let text = crate::explain::explain_pipeline(pipeline, jobs);
+            print!("{text}");
+            return 0;
+        }
+        return run_shell_pipeline(pipeline);
+    }
     if !crate::locale::locale_gate(|key| std::env::var_os(key)) {
         if explain {
             let text = crate::explain::explain_whole_fallback(pipeline, Some("non-C locale"), jobs);
