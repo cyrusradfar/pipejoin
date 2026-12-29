@@ -1,10 +1,14 @@
 //! Integration tests for hybrid fallback, whole fallback, and the locale gate.
 
+mod support;
+
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use support::{BoundedOutput, run_bounded, spawn_fifo_writer};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -277,6 +281,188 @@ fn early_head_stop_exits_promptly_and_reaps_opaque_children() {
     assert_eq!(&sorted.stdout, &host_sorted.stdout);
     assert_eq!(code(&sorted), code(&host_sorted));
     assert_eq!(code(&sorted), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn mkfifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+fn explain_bounded(pipeline: &str, cache: &Path, stdin_file: Option<&Path>) -> BoundedOutput {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pj"));
+    apply_env(&mut command, cache, &[]);
+    command.args(["--explain", "--jobs", "4", "--", pipeline]);
+    if let Some(path) = stdin_file {
+        command.stdin(Stdio::from(
+            std::fs::File::open(path).expect("open stdin file"),
+        ));
+    }
+    run_bounded(&mut command, Duration::from_secs(3))
+}
+
+fn run_bounded_parity(pipeline: &str, cache: &Path) {
+    let mut pj_command = pj_command(pipeline, cache, &[]);
+    let pj = run_bounded(&mut pj_command, Duration::from_secs(5));
+    assert!(!pj.timed_out, "pj timed out for {pipeline}");
+    let mut host_command = host_command(pipeline, &[]);
+    let host = run_bounded(&mut host_command, Duration::from_secs(5));
+    assert!(!host.timed_out, "host timed out for {pipeline}");
+    assert_eq!(pj.stdout, host.stdout, "stdout mismatch for {pipeline}");
+    assert_eq!(pj.code(), host.code(), "status mismatch for {pipeline}");
+}
+
+fn run_with_stdin_file(command: &mut Command, path: &Path) -> BoundedOutput {
+    command.stdin(Stdio::from(
+        std::fs::File::open(path).expect("open stdin path"),
+    ));
+    run_bounded(command, Duration::from_secs(5))
+}
+
+#[test]
+fn bounded_timeout_helper_kills_hanging_pipeline() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "sleep 30"]);
+    let started = Instant::now();
+    let result = run_bounded(&mut command, Duration::from_millis(150));
+    assert!(result.timed_out, "hanging pipeline must time out");
+    assert!(result.stderr.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn directory_input_falls_back_and_matches_host_oracle_bytes() {
+    let dir = temp_dir("dirinput");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let subdir = dir.join("subdir");
+    std::fs::create_dir_all(&subdir).expect("subdir");
+    for pipeline in [
+        format!("cat {} | wc -l", shell_quote(&subdir)),
+        format!("cat {}", shell_quote(&subdir)),
+    ] {
+        let explain = explain_pj(&pipeline, "4", &cache, &[]);
+        assert!(explain.contains("Whole-pipeline fallback (non-regular input)\n"));
+        assert!(explain.contains("Parallel: serial (reason=fallback present)\n"));
+        run_bounded_parity(&pipeline, &cache);
+    }
+    assert_no_cache_entries(&cache);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fifo_input_explains_promptly_and_one_shot_writer_matches_host() {
+    let dir = temp_dir("fifo");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let fifo = dir.join("input.fifo");
+    mkfifo(&fifo);
+    let pipeline = format!("cat {} | wc -l", shell_quote(&fifo));
+    let explain = explain_bounded(&pipeline, &cache, None);
+    assert!(!explain.timed_out, "--explain must not block on FIFO");
+    assert_eq!(explain.code(), 0);
+    let explain_text = String::from_utf8_lossy(&explain.stdout);
+    assert!(explain_text.contains("Whole-pipeline fallback (non-regular input)\n"));
+
+    let pj_fifo = dir.join("pj.fifo");
+    let host_fifo = dir.join("host.fifo");
+    mkfifo(&pj_fifo);
+    mkfifo(&host_fifo);
+    let pj_pipeline = format!("cat {} | wc -l", shell_quote(&pj_fifo));
+    let host_pipeline = format!("cat {} | wc -l", shell_quote(&host_fifo));
+    let pj_writer = spawn_fifo_writer(&pj_fifo, b"alpha\nbeta\n");
+    let mut pj_cmd = pj_command(&pj_pipeline, &cache, &[]);
+    let pj = run_bounded(&mut pj_cmd, Duration::from_secs(5));
+    pj_writer.join().expect("pj fifo writer");
+    let host_writer = spawn_fifo_writer(&host_fifo, b"alpha\nbeta\n");
+    let mut host_cmd = host_command(&host_pipeline, &[]);
+    let host = run_bounded(&mut host_cmd, Duration::from_secs(5));
+    host_writer.join().expect("host fifo writer");
+    assert!(!pj.timed_out, "pj hung on one-shot FIFO");
+    assert!(!host.timed_out, "host hung on one-shot FIFO");
+    assert_eq!(pj.stdout, host.stdout);
+    assert_eq!(pj.code(), host.code());
+    assert_no_cache_entries(&cache);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn symlink_device_socket_and_mixed_operands_use_host_fallback() {
+    use std::os::unix::fs::symlink;
+    use std::os::unix::net::UnixListener;
+
+    let dir = temp_dir("special");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let subdir = dir.join("subdir");
+    std::fs::create_dir_all(&subdir).expect("subdir");
+    let link = dir.join("link-to-dir");
+    symlink(&subdir, &link).expect("symlink dir");
+    let data = dir.join("data.txt");
+    std::fs::write(&data, b"one\ntwo\n").expect("write data");
+    let socket = dir.join("input.sock");
+    let _listener = UnixListener::bind(&socket).expect("bind socket");
+    let pipelines = [
+        format!("cat {} | wc -l", shell_quote(&link)),
+        "cat /dev/null | tr a-z A-Z".to_owned(),
+        format!("cat {} {} | wc -l", shell_quote(&data), shell_quote(&link)),
+        format!("cat {} | wc -l", shell_quote(&socket)),
+    ];
+    for pipeline in pipelines {
+        let explain = explain_pj(&pipeline, "4", &cache, &[]);
+        assert!(
+            explain.contains("Whole-pipeline fallback (non-regular input)\n"),
+            "missing non-regular detail for {pipeline}:\n{explain}"
+        );
+        run_bounded_parity(&pipeline, &cache);
+    }
+    assert_no_cache_entries(&cache);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stdin_directory_falls_back_for_single_stage_and_pipeline() {
+    let dir = temp_dir("stdindir");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let stdin_dir = dir.join("stdin-dir");
+    std::fs::create_dir_all(&stdin_dir).expect("stdin dir");
+    for pipeline in ["wc -l", "wc -l | cat"] {
+        let mut pj_cmd = pj_command(pipeline, &cache, &[]);
+        let pj = run_with_stdin_file(&mut pj_cmd, &stdin_dir);
+        let mut host_cmd = host_command(pipeline, &[]);
+        let host = run_with_stdin_file(&mut host_cmd, &stdin_dir);
+        assert!(!pj.timed_out, "pj timed out for {pipeline}");
+        assert!(!host.timed_out, "host timed out for {pipeline}");
+        assert_eq!(pj.stdout, host.stdout, "stdout mismatch for {pipeline}");
+        assert_eq!(pj.code(), host.code(), "status mismatch for {pipeline}");
+    }
+    let explain = explain_bounded("wc -l", &cache, Some(&stdin_dir));
+    assert!(!explain.timed_out);
+    assert_eq!(explain.code(), 0);
+    assert!(
+        String::from_utf8_lossy(&explain.stdout)
+            .contains("Whole-pipeline fallback (non-regular input)\n")
+    );
+    assert_no_cache_entries(&cache);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_file_keeps_streamed_plan_and_matches_host() {
+    let dir = temp_dir("missingfb");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    let missing = dir.join("missing.txt");
+    let pipeline = format!("cat {} | wc -l", shell_quote(&missing));
+    let explain = explain_pj(&pipeline, "4", &cache, &[]);
+    assert!(!explain.contains("Whole-pipeline fallback"));
+    assert!(explain.contains("Stage 1: source | cat"));
+    run_bounded_parity(&pipeline, &cache);
+    assert_no_cache_entries(&cache);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

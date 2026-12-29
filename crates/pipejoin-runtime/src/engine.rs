@@ -24,6 +24,7 @@ fn map_downstream_error(error: RuntimeError, _stage: usize) -> OperatorError {
         RuntimeError::Internal(message)
         | RuntimeError::JitUnavailable(message)
         | RuntimeError::Worker(message) => OperatorError::Message(message),
+        RuntimeError::NonRegularInput => OperatorError::Message("non-regular input".to_owned()),
         RuntimeError::ChannelClosed { chunk } => {
             OperatorError::Message(format!("worker channel closed before chunk {chunk}"))
         }

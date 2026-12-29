@@ -8,7 +8,7 @@ use pipejoin_ir::{
     plan_parallelism,
 };
 use pipejoin_ops::{CommandRegistry, build_pipeline};
-use pipejoin_runtime::probe_input_for_plan;
+use pipejoin_runtime::{InputProbe, probe_input_for_plan};
 
 /// Pipeline plan plus profile and parallel decisions shared by explain and execution.
 pub(crate) struct PlannedPipeline {
@@ -184,11 +184,23 @@ pub(crate) fn plan_pipeline(pipeline: &str, jobs: usize) -> PlannedPipeline {
             parallel,
         };
     }
-    let profile = probe_input_for_plan(
+    let profile = match probe_input_for_plan(
         &ir.source,
         items_need_nul_scan(&ir),
         thresholds.prefix_min_bytes,
-    );
+    ) {
+        InputProbe::Profile(profile) => profile,
+        InputProbe::NonRegular => {
+            let ir = PipelineIr::whole_fallback(pipeline, Some("non-regular input".to_owned()));
+            let profile = InputProfile::Streamed;
+            let parallel = plan_parallelism(&ir, &profile, jobs, &thresholds);
+            return PlannedPipeline {
+                ir,
+                profile,
+                parallel,
+            };
+        }
+    };
     let lowered = apply_input_profile(ir, &profile);
     let ir = match PassManager::new().run(lowered) {
         Ok(planned) => planned,

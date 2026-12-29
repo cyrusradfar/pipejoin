@@ -1,9 +1,10 @@
 //! Input sources, metadata/NUL probing, and chunk-boundary-safe line scanning.
 
 use std::collections::VecDeque;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::path::PathBuf;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
 
 use pipejoin_ir::{InputProfile, Source};
 
@@ -11,6 +12,26 @@ use crate::RuntimeError;
 
 /// Default streaming read chunk size.
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Result of probing an input source before planning or opening it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputProbe {
+    /// Regular, streamed, or multi-file profile used by IR lowering.
+    Profile(InputProfile),
+    /// Existing non-regular file operand or directory stdin; use host fallback.
+    NonRegular,
+}
+
+fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+fn existing_path_is_non_regular(path: &Path) -> bool {
+    matches!(std::fs::metadata(path), Ok(meta) if !meta.is_file())
+}
 
 /// One scanned line record (bytes exclude the terminating newline).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,25 +103,30 @@ impl StreamInput {
         }
     }
 
-    fn open_next(&mut self) -> bool {
+    fn open_next(&mut self) -> Result<bool, RuntimeError> {
         if self.stdin_mode {
             if self.stdin_done {
                 self.reader = None;
-                return false;
+                return Ok(false);
             }
             self.stdin_done = true;
             self.reader = Some(Box::new(StdinReader));
-            return true;
+            return Ok(true);
         }
         if self.pending_paths.is_empty() {
             self.reader = None;
-            return false;
+            return Ok(false);
         }
         while let Some(path) = self.pending_paths.pop_front() {
-            match File::open(&path) {
+            match open_nonblocking(&path) {
                 Ok(file) => {
+                    let meta = file.metadata()?;
+                    if !meta.is_file() {
+                        self.reader = None;
+                        return Err(RuntimeError::NonRegularInput);
+                    }
                     self.reader = Some(Box::new(file));
-                    return true;
+                    return Ok(true);
                 }
                 Err(error) => {
                     eprintln!("cat: {}: {error}", diagnostics_path(&path));
@@ -109,12 +135,12 @@ impl StreamInput {
             }
         }
         self.reader = None;
-        false
+        Ok(false)
     }
 
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, RuntimeError> {
         loop {
-            if self.reader.is_none() && !self.open_next() {
+            if self.reader.is_none() && !self.open_next()? {
                 return Ok(0);
             }
             let Some(reader) = self.reader.as_mut() else {
@@ -145,51 +171,56 @@ fn map_file(file: &File, size: u64) -> Result<Option<memmap2::Mmap>, RuntimeErro
     Ok(Some(map))
 }
 
-fn try_open_stdin_regular() -> Result<Option<Input>, RuntimeError> {
+fn open_stdin_input() -> Result<Input, RuntimeError> {
     use std::os::fd::AsFd;
     let stdin = std::io::stdin();
     let Ok(owned) = stdin.as_fd().try_clone_to_owned() else {
-        return Ok(None);
+        return Ok(Input::Stream(StreamInput::from_paths(Vec::new())));
     };
     let file = File::from(owned);
     let meta = file.metadata()?;
+    if meta.is_dir() {
+        return Err(RuntimeError::NonRegularInput);
+    }
     if !meta.is_file() {
-        return Ok(None);
+        return Ok(Input::Stream(StreamInput::from_paths(Vec::new())));
     }
     let size = meta.len();
     let Some(map) = map_file(&file, size)? else {
-        return Ok(Some(Input::Empty));
+        return Ok(Input::Empty);
     };
-    Ok(Some(Input::Mapped(map)))
+    Ok(Input::Mapped(map))
 }
 
 fn open_files(files: &[PathBuf]) -> Result<Input, RuntimeError> {
+    if files.iter().any(|path| existing_path_is_non_regular(path)) {
+        return Err(RuntimeError::NonRegularInput);
+    }
     if files.len() != 1 {
         return Ok(Input::Stream(StreamInput::from_paths(files.to_vec())));
     }
     let path = &files[0];
-    match File::open(path) {
+    match open_nonblocking(path) {
         Ok(file) => {
             let meta = file.metadata()?;
-            if meta.is_file() {
-                let size = meta.len();
-                return match map_file(&file, size)? {
-                    Some(map) => Ok(Input::Mapped(map)),
-                    None => Ok(Input::Empty),
-                };
+            if !meta.is_file() {
+                return Err(RuntimeError::NonRegularInput);
             }
-            Ok(Input::Stream(StreamInput::from_paths(files.to_vec())))
+            let size = meta.len();
+            match map_file(&file, size)? {
+                Some(map) => Ok(Input::Mapped(map)),
+                None => Ok(Input::Empty),
+            }
         }
         Err(_) => Ok(Input::Stream(StreamInput::from_paths(files.to_vec()))),
     }
 }
 
 impl Input {
-    /// Open pipeline input for execution.
+    /// Open pipeline input for execution, rejecting non-regular sources safely.
     pub fn open(source: &Source) -> Result<Self, RuntimeError> {
         match source {
-            Source::Stdin => Ok(try_open_stdin_regular()?
-                .unwrap_or_else(|| Self::Stream(StreamInput::from_paths(Vec::new())))),
+            Source::Stdin => open_stdin_input(),
             Source::Files(files) => open_files(files),
         }
     }
@@ -360,17 +391,20 @@ fn scan_bytes_nul_free(file: &File, size: u64) -> Result<bool, RuntimeError> {
     Ok(memchr::memchr(0, &map).is_none())
 }
 
-fn probe_stdin(scan_nul: bool) -> InputProfile {
+fn probe_stdin(scan_nul: bool) -> InputProbe {
     use std::os::fd::AsFd;
     let Ok(owned) = std::io::stdin().as_fd().try_clone_to_owned() else {
-        return InputProfile::Streamed;
+        return InputProbe::Profile(InputProfile::Streamed);
     };
     let file = File::from(owned);
     let Ok(meta) = file.metadata() else {
-        return InputProfile::Streamed;
+        return InputProbe::Profile(InputProfile::Streamed);
     };
+    if meta.is_dir() {
+        return InputProbe::NonRegular;
+    }
     if !meta.is_file() {
-        return InputProfile::Streamed;
+        return InputProbe::Profile(InputProfile::Streamed);
     }
     let size = meta.len();
     let nul_free = if size == 0 {
@@ -380,33 +414,55 @@ fn probe_stdin(scan_nul: bool) -> InputProfile {
     } else {
         false
     };
-    InputProfile::SingleRegular {
+    InputProbe::Profile(InputProfile::SingleRegular {
         size_bytes: size,
         nul_free,
-    }
+    })
 }
 
-fn probe_single_file(path: &std::path::Path, scan_nul: bool) -> InputProfile {
-    let Ok(file) = File::open(path) else {
-        return InputProfile::Streamed;
+fn probe_regular_with_nul(path: &Path) -> InputProbe {
+    let Ok(file) = open_nonblocking(path) else {
+        return InputProbe::Profile(InputProfile::Streamed);
     };
     let Ok(meta) = file.metadata() else {
-        return InputProfile::Streamed;
+        return InputProbe::Profile(InputProfile::Streamed);
     };
     if !meta.is_file() {
-        return InputProfile::Streamed;
+        return InputProbe::NonRegular;
     }
     let size = meta.len();
-    let nul_free = if size == 0 {
-        true
-    } else if scan_nul {
-        scan_bytes_nul_free(&file, size).unwrap_or(false)
-    } else {
-        false
-    };
-    InputProfile::SingleRegular {
+    let nul_free = size == 0 || scan_bytes_nul_free(&file, size).unwrap_or(false);
+    InputProbe::Profile(InputProfile::SingleRegular {
         size_bytes: size,
         nul_free,
+    })
+}
+
+fn probe_single_file(path: &Path, scan_nul: bool) -> InputProbe {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return InputProbe::Profile(InputProfile::Streamed);
+    };
+    if !meta.is_file() {
+        return InputProbe::NonRegular;
+    }
+    let size = meta.len();
+    if scan_nul && size > 0 {
+        return probe_regular_with_nul(path);
+    }
+    InputProbe::Profile(InputProfile::SingleRegular {
+        size_bytes: size,
+        nul_free: size == 0,
+    })
+}
+
+fn probe_files(files: &[PathBuf], scan_nul: bool) -> InputProbe {
+    if files.iter().any(|path| existing_path_is_non_regular(path)) {
+        return InputProbe::NonRegular;
+    }
+    match files {
+        [] => InputProbe::Profile(InputProfile::Streamed),
+        [path] => probe_single_file(path, scan_nul),
+        _ => InputProbe::Profile(InputProfile::MultipleFiles),
     }
 }
 
@@ -416,10 +472,10 @@ pub fn probe_input_for_plan(
     source: &Source,
     scan_nul_required: bool,
     prefix_min_bytes: u64,
-) -> InputProfile {
+) -> InputProbe {
     let base = probe_input(source, false);
     match base {
-        InputProfile::SingleRegular { size_bytes, .. }
+        InputProbe::Profile(InputProfile::SingleRegular { size_bytes, .. })
             if scan_nul_required || size_bytes >= prefix_min_bytes =>
         {
             probe_input(source, true)
@@ -430,11 +486,9 @@ pub fn probe_input_for_plan(
 
 /// Probe input metadata and optionally NUL-scan a regular input.
 #[must_use]
-pub fn probe_input(source: &Source, scan_nul: bool) -> InputProfile {
+pub fn probe_input(source: &Source, scan_nul: bool) -> InputProbe {
     match source {
         Source::Stdin => probe_stdin(scan_nul),
-        Source::Files(files) if files.len() > 1 => InputProfile::MultipleFiles,
-        Source::Files(files) if files.is_empty() => InputProfile::Streamed,
-        Source::Files(files) => probe_single_file(&files[0], scan_nul),
+        Source::Files(files) => probe_files(files, scan_nul),
     }
 }

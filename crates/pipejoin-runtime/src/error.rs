@@ -17,6 +17,9 @@ pub enum RuntimeError {
     /// Internal runtime failure.
     #[error("runtime failure: {0}")]
     Internal(String),
+    /// Input is non-regular (directory, FIFO, device, or socket) and needs host fallback.
+    #[error("non-regular input")]
+    NonRegularInput,
     /// JIT compilation or cache loading was unavailable.
     #[error("JIT unavailable: {0}")]
     JitUnavailable(String),

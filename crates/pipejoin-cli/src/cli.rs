@@ -347,9 +347,10 @@ fn run_shell_pipeline(pipeline: &str) -> i32 {
     }
 }
 
-fn execute_fallback_plan(ir: &pipejoin_ir::PipelineIr) -> i32 {
+fn execute_fallback_plan(ir: &pipejoin_ir::PipelineIr, pipeline: &str) -> i32 {
     match execute_hybrid(ir) {
         Ok(status) => status,
+        Err(RuntimeError::NonRegularInput) => run_shell_pipeline(pipeline),
         Err(error) => {
             eprintln!("pj: {error}");
             1
@@ -415,14 +416,15 @@ pub(crate) fn run_pipeline(pipeline: &str, explain: bool, jobs_option: Option<u1
         crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
     }
     if has_unsupported_items(&planned) {
-        return execute_fallback_plan(&planned.ir);
+        return execute_fallback_plan(&planned.ir, pipeline);
     }
     match execute_supported_plan(&planned, jobs) {
         Ok(status) => status,
         Err(RuntimeError::JitUnavailable(_)) => {
             crate::explain::lower_jit_unavailable(&mut planned, pipeline, jobs);
-            execute_fallback_plan(&planned.ir)
+            execute_fallback_plan(&planned.ir, pipeline)
         }
+        Err(RuntimeError::NonRegularInput) => run_shell_pipeline(pipeline),
         Err(error) => {
             eprintln!("pj: {error}");
             1

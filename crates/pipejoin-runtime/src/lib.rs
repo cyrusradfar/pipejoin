@@ -13,8 +13,8 @@ pub use engine::{FusedChain, RunOutcome, execute_chain};
 pub use error::RuntimeError;
 pub use hybrid::{execute_hybrid, execute_supported_run};
 pub use input::{
-    Input, Record, STREAM_CHUNK_BYTES, ScanFlow, lines_in_slice, probe_input, probe_input_for_plan,
-    scan_slice,
+    Input, InputProbe, Record, STREAM_CHUNK_BYTES, ScanFlow, lines_in_slice, probe_input,
+    probe_input_for_plan, scan_slice,
 };
 pub use output::OutputWriter;
 pub use parallel::{PREFIX_BATCH_BYTES, PREFIX_CHANNEL_BATCHES, PipelineOutcome, execute_planned};

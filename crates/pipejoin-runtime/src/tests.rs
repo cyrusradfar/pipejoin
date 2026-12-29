@@ -4,7 +4,7 @@ use pipejoin_ir::Source;
 
 use crate::input::{Input, Record, ScanFlow, lines_in_slice};
 use crate::output::OutputWriter;
-use crate::{RuntimeError, probe_input};
+use crate::{InputProbe, RuntimeError, probe_input};
 
 fn collect_slice(input: &[u8]) -> Vec<(Vec<u8>, bool)> {
     let mut records = Vec::new();
@@ -222,33 +222,77 @@ fn probe_input_regular_and_multiple_and_missing() {
     std::fs::write(&empty, b"").expect("write");
     assert_eq!(
         probe_input(&Source::Files(vec![clean.clone()]), true),
-        pipejoin_ir::InputProfile::SingleRegular {
+        InputProbe::Profile(pipejoin_ir::InputProfile::SingleRegular {
             size_bytes: 6,
             nul_free: true
-        }
+        })
     );
     assert_eq!(
         probe_input(&Source::Files(vec![binary.clone()]), true),
-        pipejoin_ir::InputProfile::SingleRegular {
+        InputProbe::Profile(pipejoin_ir::InputProfile::SingleRegular {
             size_bytes: 6,
             nul_free: false
-        }
+        })
     );
     assert_eq!(
         probe_input(&Source::Files(vec![empty.clone()]), false),
-        pipejoin_ir::InputProfile::SingleRegular {
+        InputProbe::Profile(pipejoin_ir::InputProfile::SingleRegular {
             size_bytes: 0,
             nul_free: true
-        }
+        })
     );
     assert_eq!(
         probe_input(&Source::Files(vec![clean.clone(), binary.clone()]), true),
-        pipejoin_ir::InputProfile::MultipleFiles
+        InputProbe::Profile(pipejoin_ir::InputProfile::MultipleFiles)
     );
     assert_eq!(
         probe_input(&Source::Files(vec![missing]), true),
-        pipejoin_ir::InputProfile::Streamed
+        InputProbe::Profile(pipejoin_ir::InputProfile::Streamed)
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn probe_and_open_reject_non_regular_inputs_without_blocking() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    let dir = std::env::temp_dir().join(format!("pj-runtime-special-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mk dir");
+    let subdir = dir.join("subdir");
+    std::fs::create_dir_all(&subdir).expect("mk subdir");
+    let link = dir.join("link");
+    symlink(&subdir, &link).expect("symlink");
+    let fifo = dir.join("fifo");
+    let status = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+    assert!(status.success());
+    let regular = dir.join("regular");
+    std::fs::write(&regular, b"ok\n").expect("write regular");
+    let link_regular = dir.join("link-regular");
+    symlink(&regular, &link_regular).expect("symlink regular");
+
+    let sources = [
+        Source::Files(vec![subdir]),
+        Source::Files(vec![link]),
+        Source::Files(vec![fifo]),
+        Source::Files(vec![std::path::PathBuf::from("/dev/null")]),
+    ];
+    for source in &sources {
+        assert_eq!(probe_input(source, false), InputProbe::NonRegular);
+        assert_eq!(probe_input(source, true), InputProbe::NonRegular);
+        assert!(matches!(
+            Input::open(source),
+            Err(RuntimeError::NonRegularInput)
+        ));
+    }
+    assert_eq!(
+        probe_input(&Source::Files(vec![link_regular.clone()]), true),
+        InputProbe::Profile(pipejoin_ir::InputProfile::SingleRegular {
+            size_bytes: 3,
+            nul_free: true
+        })
+    );
+    assert!(Input::open(&Source::Files(vec![link_regular])).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
