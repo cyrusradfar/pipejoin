@@ -11,6 +11,9 @@ description = "Thin pj command-line entrypoint for Pipejoin"
 name = "pj"
 path = "src/main.rs"
 
+[features]
+parity-corpus = []
+
 [dependencies]
 pipejoin-ir = { path = "../pipejoin-ir" }
 pipejoin-ops = { path = "../pipejoin-ops" }

@@ -7,9 +7,15 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
+mod support;
+
+#[cfg_attr(not(feature = "parity-corpus"), allow(dead_code))]
 #[path = "parity_corpus/mod.rs"]
 mod parity_corpus;
+
+use support::{BoundedOutput, run_bounded, run_bounded_closing_fds, spawn_fifo_writer};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -496,12 +502,52 @@ fn order_sensitive_awk_input() -> Vec<u8> {
     input
 }
 
+fn parity_nested_arrays(depth: usize) -> Vec<u8> {
+    let mut out = vec![b'['; depth];
+    out.push(b'1');
+    out.extend(std::iter::repeat_n(b']', depth));
+    out
+}
+
+fn parity_object_arrays(depth: usize) -> Vec<u8> {
+    let mut out = b"{\"a\":".to_vec();
+    out.extend_from_slice(&parity_nested_arrays(depth));
+    out.push(b'}');
+    out
+}
+
+fn parity_nested_objects(depth: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for _ in 0..depth {
+        out.extend_from_slice(b"{\"a\":");
+    }
+    out.push(b'1');
+    out.extend(std::iter::repeat_n(b'}', depth));
+    out
+}
+
+fn parity_arrays_empty_object(depth: usize) -> Vec<u8> {
+    let mut out = vec![b'['; depth];
+    out.extend_from_slice(b"{}");
+    out.extend(std::iter::repeat_n(b']', depth));
+    out
+}
+
 fn fixed_inputs() -> Vec<InputFixture> {
     let long_line = format!("{}:needle\nshort\n", "x".repeat(20_000));
     let mut tail_lines = String::new();
     for index in 0..30 {
         let _ = writeln!(tail_lines, "line{index}");
     }
+    let jq_bom = b"\xef\xbb\xbf{\"a\":1}\n".to_vec();
+    let jq_bom_only = b"\xef\xbb\xbf".to_vec();
+    let jq_invalid_utf8 = b"{\"a\":\"\xff\xe2\x82\xe0\x80\x80\xc0\xaf\"}\n".to_vec();
+    let jq_special = b"{\"a\":NaN}\n{\"a\":Infinity}\n{\"a\":-Infinity}\n{\"a\":nan123}\n".to_vec();
+    let jq_prefix = {
+        let mut out = b"{\"a\":1}\n".to_vec();
+        out.extend_from_slice(&parity_nested_arrays(257));
+        out
+    };
     vec![
         fixed_input(
             "text-basic",
@@ -539,6 +585,17 @@ fn fixed_inputs() -> Vec<InputFixture> {
         fixed_input("duplicates", b"b\na\nb\na\nc\n"),
         fixed_input("tr-edge", b"a  b   c\nxxyxx\nyy\n"),
         fixed_input("tail-sed-lines", tail_lines.as_bytes()),
+        fixed_input("jq-edge-bom", &jq_bom),
+        fixed_input("jq-edge-bom-only", &jq_bom_only),
+        fixed_input("jq-edge-invalid-utf8", &jq_invalid_utf8),
+        fixed_input("jq-edge-special", &jq_special),
+        fixed_input("jq-edge-arrays-254", &parity_object_arrays(254)),
+        fixed_input("jq-edge-arrays-255", &parity_object_arrays(255)),
+        fixed_input("jq-edge-objects-128", &parity_nested_objects(128)),
+        fixed_input("jq-edge-objects-129", &parity_nested_objects(129)),
+        fixed_input("jq-edge-empty-object-255", &parity_arrays_empty_object(255)),
+        fixed_input("jq-edge-empty-object-256", &parity_arrays_empty_object(256)),
+        fixed_input("jq-edge-depth-prefix", &jq_prefix),
         InputFixture {
             id: "multi-files".to_owned(),
             files: vec![b"foo1\nbar1".to_vec(), b"foo2\nbaz2\n".to_vec()],
@@ -619,6 +676,49 @@ fn fixed_cases() -> Vec<Case> {
             "jq -r '.a' | grep x | wc -l",
         ),
         core_case("jq-empty", &empty, "jq -r '.a'"),
+        core_case("jq-edge-bom", &find("jq-edge-bom"), "jq -r '.a'"),
+        core_case("jq-edge-bom-only", &find("jq-edge-bom-only"), "jq -r '.a'"),
+        core_case(
+            "jq-edge-invalid-utf8",
+            &find("jq-edge-invalid-utf8"),
+            "jq -r '.a'",
+        ),
+        core_case("jq-edge-special", &find("jq-edge-special"), "jq -r '.a'"),
+        core_case(
+            "jq-edge-arrays-254",
+            &find("jq-edge-arrays-254"),
+            "jq -r '.a'",
+        ),
+        core_case(
+            "jq-edge-arrays-255",
+            &find("jq-edge-arrays-255"),
+            "jq -r '.a'",
+        ),
+        core_case(
+            "jq-edge-objects-128",
+            &find("jq-edge-objects-128"),
+            "jq -r '.a'",
+        ),
+        core_case(
+            "jq-edge-objects-129",
+            &find("jq-edge-objects-129"),
+            "jq -r '.a'",
+        ),
+        core_case(
+            "jq-edge-empty-object-255",
+            &find("jq-edge-empty-object-255"),
+            "jq -r '.a'",
+        ),
+        core_case(
+            "jq-edge-empty-object-256",
+            &find("jq-edge-empty-object-256"),
+            "jq -r '.a'",
+        ),
+        core_case(
+            "jq-edge-depth-prefix",
+            &find("jq-edge-depth-prefix"),
+            "jq -r '.a'",
+        ),
         core_case("sort-text", &dups, "sort"),
         core_case("sort-reverse-numeric", &numeric, "sort -nr"),
         core_case("sort-numeric", &numeric, "sort -n"),
@@ -1588,12 +1688,11 @@ fn jobs_matrix_and_explain_paths() {
     check_explain_locale_gate(&ctx, &fixtures);
 }
 
+#[cfg(feature = "parity-corpus")]
 #[test]
 fn upstream_corpus_adaptation() {
-    let Some(dir) = std::env::var_os("PJ_PARITY_CORPUS_DIR") else {
-        eprintln!("corpus lane not requested: run `just parity-full` (sets PJ_PARITY_CORPUS_DIR)");
-        return;
-    };
+    let dir = std::env::var_os("PJ_PARITY_CORPUS_DIR")
+        .expect("parity-corpus feature requires PJ_PARITY_CORPUS_DIR");
     let ctx = Ctx::new("corpus");
     let (cases, reports) = parity_corpus::adapt_corpus(Path::new(&dir))
         .unwrap_or_else(|error| panic!("corpus adaptation failed: {error}"));
@@ -1700,4 +1799,254 @@ fn corpus_fetch_script_fails_closed() {
     let missing = run_fetch(&script, &missing_manifest, &missing_dest);
     assert_fetch_failed(&missing, "download failed");
     let _ = std::fs::remove_dir_all(&temp);
+}
+
+fn bounded_pair(
+    ctx: &Ctx,
+    pipeline: &str,
+    close_fds: &[i32],
+    stdin_path: Option<&Path>,
+) -> (BoundedOutput, BoundedOutput) {
+    let mut candidate = candidate_command(ctx, pipeline, Jobs::Default, &[]);
+    let mut host = host_command(pipeline, &ctx.cache, &[]);
+    for command in [&mut candidate, &mut host] {
+        if let Some(path) = stdin_path {
+            command.stdin(Stdio::from(
+                std::fs::File::open(path).expect("open stdin path"),
+            ));
+        } else {
+            command.stdin(Stdio::null());
+        }
+    }
+    let candidate_out = run_bounded_closing_fds(&mut candidate, Duration::from_secs(10), close_fds);
+    let host_out = run_bounded_closing_fds(&mut host, Duration::from_secs(10), close_fds);
+    (candidate_out, host_out)
+}
+
+fn assert_parity_bounded(candidate: &BoundedOutput, host: &BoundedOutput, label: &str) {
+    assert!(!candidate.timed_out, "pj timed out: {label}");
+    assert!(!host.timed_out, "host timed out: {label}");
+    assert_eq!(candidate.stdout, host.stdout, "stdout mismatch: {label}");
+    assert_eq!(candidate.code(), host.code(), "status mismatch: {label}");
+}
+
+fn make_fifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+fn write_parity_lines(path: &Path, min_bytes: usize) {
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path).expect("create file"));
+    let line = b"alpha beta gamma\n";
+    let mut written = 0;
+    while written < min_bytes {
+        file.write_all(line).expect("write line");
+        written += line.len();
+    }
+    file.flush().expect("flush file");
+}
+
+#[test]
+fn feedback_directory_and_stdin_directory_match_host() {
+    let ctx = Ctx::new("fb-dir");
+    let dir = ctx.dir.join("input-dir");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let pipeline = format!("cat {} | wc -l", shell_quote_path(&dir));
+    let (candidate, host) = bounded_pair(&ctx, &pipeline, &[], None);
+    assert_parity_bounded(&candidate, &host, &pipeline);
+    let explain = assert_explain(
+        &ctx,
+        &pipeline,
+        "4",
+        &[],
+        &["Whole-pipeline fallback (non-regular input)\n"],
+        &["Stage 1: source"],
+    );
+    assert!(explain.contains("Parallel: serial (reason=fallback present)\n"));
+    for stdin_pipeline in ["wc -l", "wc -l | cat"] {
+        let (candidate, host) = bounded_pair(&ctx, stdin_pipeline, &[], Some(&dir));
+        assert_parity_bounded(&candidate, &host, stdin_pipeline);
+    }
+}
+
+#[test]
+fn feedback_fifo_explain_and_one_shot_input_match_host() {
+    let ctx = Ctx::new("fb-fifo");
+    let fifo = ctx.dir.join("input.fifo");
+    make_fifo(&fifo);
+    let pipeline = format!("cat {} | wc -l", shell_quote_path(&fifo));
+    let mut explain_command = explain_command(&ctx, &pipeline, "4", &[]);
+    let explain = run_bounded(&mut explain_command, Duration::from_secs(3));
+    assert!(!explain.timed_out);
+    assert_eq!(explain.code(), 0);
+    assert!(
+        String::from_utf8_lossy(&explain.stdout)
+            .contains("Whole-pipeline fallback (non-regular input)\n")
+    );
+    let pj_fifo = ctx.dir.join("pj-input.fifo");
+    let host_fifo = ctx.dir.join("host-input.fifo");
+    make_fifo(&pj_fifo);
+    make_fifo(&host_fifo);
+    let pj_pipeline = format!("cat {} | wc -l", shell_quote_path(&pj_fifo));
+    let host_pipeline = format!("cat {} | wc -l", shell_quote_path(&host_fifo));
+    let writer = spawn_fifo_writer(&pj_fifo, b"one\ntwo\n");
+    let mut candidate = candidate_command(&ctx, &pj_pipeline, Jobs::Default, &[]);
+    candidate.stdin(Stdio::null());
+    let candidate_out = run_bounded_closing_fds(&mut candidate, Duration::from_secs(10), &[]);
+    writer.join().expect("fifo writer");
+    let writer = spawn_fifo_writer(&host_fifo, b"one\ntwo\n");
+    let mut host = host_command(&host_pipeline, &ctx.cache, &[]);
+    host.stdin(Stdio::null());
+    let host_out = run_bounded_closing_fds(&mut host, Duration::from_secs(10), &[]);
+    writer.join().expect("host fifo writer");
+    assert_parity_bounded(&candidate_out, &host_out, &pj_pipeline);
+}
+
+#[test]
+fn feedback_closed_stdin_matches_host() {
+    let ctx = Ctx::new("fb-stdin-closed");
+    let data = ctx.dir.join("data.txt");
+    std::fs::write(&data, b"a\nb\nc\n").expect("write data");
+    for pipeline in ["wc -l", "wc -l | cat"] {
+        let (candidate, host) = bounded_pair(&ctx, pipeline, &[0], None);
+        assert_parity_bounded(&candidate, &host, pipeline);
+    }
+    let file_pipeline = format!("cat {} | wc -l", shell_quote_path(&data));
+    let (candidate, host) = bounded_pair(&ctx, &file_pipeline, &[0], None);
+    assert_parity_bounded(&candidate, &host, &file_pipeline);
+    assert_eq!(candidate.code(), 0);
+    assert!(candidate.stderr.is_empty());
+}
+
+#[test]
+fn feedback_closed_stdout_empty_and_nonempty_match_host() {
+    let ctx = Ctx::new("fb-stdout-closed");
+    let empty = ctx.dir.join("empty.txt");
+    std::fs::write(&empty, b"").expect("write empty");
+    let data = ctx.dir.join("data.txt");
+    std::fs::write(&data, b"a\nb\nc\n").expect("write data");
+    let empty_pipeline = format!("cat {} | tr a-z A-Z", shell_quote_path(&empty));
+    let (candidate, host) = bounded_pair(&ctx, &empty_pipeline, &[1], None);
+    assert_parity_bounded(&candidate, &host, &empty_pipeline);
+    assert_eq!(candidate.code(), 0);
+    let nonempty_pipeline = format!("cat {} | wc -l", shell_quote_path(&data));
+    let (candidate, host) = bounded_pair(&ctx, &nonempty_pipeline, &[1], None);
+    assert_parity_bounded(&candidate, &host, &nonempty_pipeline);
+    assert_eq!(candidate.code(), 1);
+    assert!(String::from_utf8_lossy(&candidate.stderr).contains("Bad file descriptor"));
+    assert_eq!(std::fs::read(&data).expect("read data"), b"a\nb\nc\n");
+    let hybrid_pipeline = format!("cat {} | sed 's/a/A/' | wc -l", shell_quote_path(&data));
+    let (candidate, host) = bounded_pair(&ctx, &hybrid_pipeline, &[1], None);
+    assert_parity_bounded(&candidate, &host, &hybrid_pipeline);
+    assert_eq!(candidate.code(), 1);
+}
+
+#[test]
+fn feedback_closed_stderr_matches_host() {
+    let ctx = Ctx::new("fb-stderr-closed");
+    let missing = ctx.dir.join("missing.txt");
+    let missing_pipeline = format!("cat {} | wc -l", shell_quote_path(&missing));
+    let (candidate, host) = bounded_pair(&ctx, &missing_pipeline, &[2], None);
+    assert_parity_bounded(&candidate, &host, &missing_pipeline);
+    assert_eq!(candidate.code(), 0);
+    assert!(candidate.stderr.is_empty());
+}
+
+#[test]
+fn feedback_broken_pipe_and_hybrid_early_exit_match_host() {
+    let ctx = Ctx::new("fb-broken");
+    let large = ctx.dir.join("large.txt");
+    write_parity_lines(&large, 1024 * 1024);
+    let pipeline = format!("cat {} | tr a-z A-Z", shell_quote_path(&large));
+    let script = "\"$0\" -- \"$1\" | head -n 1";
+    let mut command = Command::new("/bin/bash");
+    apply_env(&mut command, &ctx.cache, &[]);
+    command
+        .args(["-o", "pipefail", "-c", script])
+        .arg(&ctx.pj)
+        .arg(&pipeline)
+        .stdin(Stdio::null());
+    let result = run_bounded(&mut command, Duration::from_secs(10));
+    assert!(!result.timed_out);
+    assert_eq!(result.code(), 141);
+    assert_eq!(result.stdout, b"ALPHA BETA GAMMA\n");
+    assert!(result.stderr.is_empty());
+
+    let hybrid = format!(
+        "cat {} | tr a-z A-Z | awk 'NR==1{{print; exit}}'",
+        shell_quote_path(&large)
+    );
+    let (candidate, host) = bounded_pair(&ctx, &hybrid, &[], None);
+    assert_parity_bounded(&candidate, &host, &hybrid);
+    assert_eq!(candidate.code(), 0);
+    assert_eq!(candidate.stdout, b"ALPHA BETA GAMMA\n");
+    assert!(candidate.stderr.is_empty());
+}
+
+#[test]
+fn feedback_empty_pipeline_matches_host() {
+    let ctx = Ctx::new("fb-empty");
+    for pipeline in ["", "   "] {
+        let (candidate, host) = bounded_pair(&ctx, pipeline, &[], None);
+        assert_parity_bounded(&candidate, &host, pipeline);
+        assert_eq!(candidate.code(), 0);
+        let explain = explain_text(&ctx, pipeline, "4", &[]);
+        assert!(explain.contains("Whole-pipeline fallback (empty pipeline)\n"));
+    }
+}
+
+#[test]
+fn feedback_missing_file_stderr_matches_host() {
+    let ctx = Ctx::new("fb-missing-stderr");
+    let missing = ctx.dir.join("missing.txt");
+    let missing_pipeline = format!("cat {} | wc -l", shell_quote_path(&missing));
+    let (candidate, host) = bounded_pair(&ctx, &missing_pipeline, &[], None);
+    assert_parity_bounded(&candidate, &host, &missing_pipeline);
+    let stderr = String::from_utf8_lossy(&candidate.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "cat: {}: No such file or directory",
+            missing.display()
+        )),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("os error"));
+}
+
+#[test]
+fn feedback_jq_diagnostic_stderr_matches_host() {
+    let ctx = Ctx::new("fb-jq-stderr");
+    let malformed = ctx.dir.join("malformed.json");
+    std::fs::write(&malformed, b"{\"a\":1}\n{\"a\":}\n").expect("write malformed");
+    let parse_pipeline = format!("cat {} | jq -r '.a'", shell_quote_path(&malformed));
+    let (candidate, host) = bounded_pair(&ctx, &parse_pipeline, &[], None);
+    assert_parity_bounded(&candidate, &host, &parse_pipeline);
+    assert_eq!(candidate.code(), 5);
+    assert_eq!(candidate.stdout, b"1\n");
+    assert!(String::from_utf8_lossy(&candidate.stderr).contains("jq: parse error"));
+
+    let number = ctx.dir.join("number.json");
+    std::fs::write(&number, b"5\n").expect("write number");
+    let path_pipeline = format!("cat {} | jq -r '.a'", shell_quote_path(&number));
+    let (candidate, host) = bounded_pair(&ctx, &path_pipeline, &[], None);
+    assert_parity_bounded(&candidate, &host, &path_pipeline);
+    assert_eq!(candidate.code(), 5);
+    let stderr = String::from_utf8_lossy(&candidate.stderr);
+    assert!(
+        stderr.contains("jq: error") || stderr.contains("Cannot index"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn feedback_timeout_helper_kills_hanging_pipeline() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "sleep 30"]);
+    let started = std::time::Instant::now();
+    let result = run_bounded(&mut command, Duration::from_millis(150));
+    assert!(result.timed_out);
+    assert!(started.elapsed() < Duration::from_secs(5));
 }

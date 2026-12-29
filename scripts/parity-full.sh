@@ -38,4 +38,4 @@ echo "== pinned corpus fetch and checksum verification =="
 
 echo "== adapted upstream corpus =="
 PJ_PARITY_CORPUS_DIR="$root/target/corpus" \
-  cargo test -p pipejoin-cli --test parity upstream_corpus_adaptation -- --nocapture
+  cargo test -p pipejoin-cli --features parity-corpus --test parity upstream_corpus_adaptation -- --nocapture

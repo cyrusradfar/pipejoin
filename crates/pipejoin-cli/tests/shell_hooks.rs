@@ -136,6 +136,7 @@ fn find_bash4() -> Option<PathBuf> {
         .find(|path| path.is_file() && version_major(path).is_some_and(|major| major >= 4))
 }
 
+#[cfg(target_os = "macos")]
 fn find_old_bash() -> Option<PathBuf> {
     let mut candidates = vec![PathBuf::from("/bin/bash"), PathBuf::from("/usr/bin/bash")];
     candidates.extend(path_candidates("bash"));
@@ -1735,12 +1736,10 @@ fn fish_hook_alias_allowlist_matrix() {
     alias_allowlist_matrix("fish-alias", &spec);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn old_bash_reports_one_diagnostic_and_does_not_bind() {
-    let Some(path) = find_old_bash() else {
-        eprintln!("skipping bash < 4 diagnostic test: no bash < 4 binary installed");
-        return;
-    };
+    let path = find_old_bash().expect("macOS /bin/bash 3.2 must exist for the old-bash hook test");
     let spec = ShellSpec {
         kind: ShellKind::Bash,
         path,

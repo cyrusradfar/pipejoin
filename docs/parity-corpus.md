@@ -39,7 +39,7 @@ All adapted cases compare `pj` stdout bytes + exit status against the live host 
 
 The corpus test prints one `corpus suite=<name> cases=<n> skipped=<m>` line per suite plus notes and per-table coreutils counts. `skipped` counts skipped upstream rows/files/candidates as described above, not an exhaustive count of upstream test assertions.
 
-Observed pinned-snapshot totals: coreutils 51 cases (cut 12, tr 12, sort 11, head 9, tail 1, uniq 2, wc 4; cat shell tests skipped), grep 182, gawk 1, jq 3, jsonsuite 23 — 260 adapted cases total. The larger seeded differential lane adds 256 random cases by default plus 88 fixed cases.
+Observed pinned-snapshot totals: coreutils 51 cases (cut 12, tr 12, sort 11, head 9, tail 1, uniq 2, wc 4; cat shell tests skipped), grep 182, gawk 1, jq 3, jsonsuite 23 — 260 adapted cases total. The larger seeded differential lane adds 256 random cases by default plus 99 fixed cases. The corpus lane test is gated by the `parity-corpus` feature and only runs via `just parity-full`.
 
 ## Failure tests
 
