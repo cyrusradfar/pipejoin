@@ -16,6 +16,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 const LOCALE_KEYS: [&str; 5] = ["LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LANG"];
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(target_os = "macos")]
 const DIAGNOSTIC: &str = "interactive bash hook requires bash >= 4.0";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -710,9 +711,9 @@ impl PtySession {
                     return Err(std::io::Error::last_os_error());
                 }
                 #[cfg(target_os = "macos")]
-                let request: libc::c_ulong = libc::TIOCSCTTY.into();
+                let request = libc::TIOCSCTTY.into();
                 #[cfg(not(target_os = "macos"))]
-                let request: libc::c_ulong = libc::TIOCSCTTY;
+                let request = libc::TIOCSCTTY;
                 if libc::ioctl(0, request, 0) == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
