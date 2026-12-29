@@ -15,10 +15,51 @@ pub(crate) enum JValue {
 
 type Members = Vec<(String, JValue)>;
 
+/// Host jq 1.7.1 parser-stack limit in stack slots.
+pub(crate) const JQ_MAX_PARSING_DEPTH: usize = 256;
+
+/// Parser-stack slot counter shared by JSON parsing and streaming scanners.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DepthCounter {
+    slots: usize,
+}
+
+impl DepthCounter {
+    /// Fresh counter at zero stack slots.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reserve one container slot, rejecting before push at the depth limit.
+    pub(crate) fn push_container(&mut self) -> Result<(), ()> {
+        if self.slots >= JQ_MAX_PARSING_DEPTH {
+            return Err(());
+        }
+        self.slots += 1;
+        Ok(())
+    }
+
+    /// Release one container slot.
+    pub(crate) fn pop_container(&mut self) {
+        self.slots = self.slots.saturating_sub(1);
+    }
+
+    /// Reserve the object member key slot while its value is parsed.
+    pub(crate) fn push_key(&mut self) {
+        self.slots += 1;
+    }
+
+    /// Release the object member key slot.
+    pub(crate) fn pop_key(&mut self) {
+        self.slots = self.slots.saturating_sub(1);
+    }
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
     jq_extension: bool,
+    depth: DepthCounter,
 }
 
 fn number_outside_simd_range(raw: &[u8]) -> bool {
@@ -69,6 +110,7 @@ impl<'a> Parser<'a> {
             bytes,
             pos: 0,
             jq_extension: false,
+            depth: DepthCounter::new(),
         }
     }
 
@@ -217,7 +259,14 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_object(&mut self) -> Result<JValue, ()> {
+        self.depth.push_container()?;
         self.expect(b'{')?;
+        let value = self.parse_object_body();
+        self.depth.pop_container();
+        value
+    }
+
+    fn parse_object_body(&mut self) -> Result<JValue, ()> {
         let mut members = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
@@ -228,9 +277,7 @@ impl<'a> Parser<'a> {
             self.skip_ws();
             let key = self.parse_string()?;
             self.skip_ws();
-            self.expect(b':')?;
-            self.skip_ws();
-            let value = self.parse_value()?;
+            let value = self.parse_member_value()?;
             Self::insert_member(&mut members, key, value);
             self.skip_ws();
             match self.next()? {
@@ -241,8 +288,24 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_member_value(&mut self) -> Result<JValue, ()> {
+        self.expect(b':')?;
+        self.skip_ws();
+        self.depth.push_key();
+        let value = self.parse_value();
+        self.depth.pop_key();
+        value
+    }
+
     fn parse_array(&mut self) -> Result<JValue, ()> {
+        self.depth.push_container()?;
         self.expect(b'[')?;
+        let value = self.parse_array_body();
+        self.depth.pop_container();
+        value
+    }
+
+    fn parse_array_body(&mut self) -> Result<JValue, ()> {
         let mut items = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
@@ -300,8 +363,8 @@ fn is_json_ws(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }
 
-fn scan_string(bytes: &[u8], eof: bool) -> Result<Option<usize>, ()> {
-    let mut index = 1;
+fn consumed_string(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut index = start + 1;
     let mut escaped = false;
     while let Some(&byte) = bytes.get(index) {
         index += 1;
@@ -310,37 +373,237 @@ fn scan_string(bytes: &[u8], eof: bool) -> Result<Option<usize>, ()> {
         } else if byte == b'\\' {
             escaped = true;
         } else if byte == b'"' {
-            return Ok(Some(index));
+            return Some(index);
         }
     }
-    if eof { Err(()) } else { Ok(None) }
+    None
+}
+
+fn scan_string(bytes: &[u8], eof: bool) -> Result<Option<usize>, ()> {
+    match consumed_string(bytes, 0) {
+        Some(end) => Ok(Some(end)),
+        None if eof => Err(()),
+        None => Ok(None),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanFrame {
+    ArrayValueOrEnd,
+    ArrayAfterValue,
+    ObjectKeyOrEnd,
+    ObjectColon,
+    ObjectValue,
+    ObjectAfterValue,
+}
+
+enum ScanStep {
+    Continue(usize),
+    End(usize),
+    Incomplete,
+}
+
+fn skip_scan_ws(bytes: &[u8], mut index: usize) -> usize {
+    while bytes.get(index).is_some_and(|byte| is_json_ws(*byte)) {
+        index += 1;
+    }
+    index
+}
+
+fn push_scan_frame(
+    byte: u8,
+    stack: &mut Vec<ScanFrame>,
+    depth: &mut DepthCounter,
+) -> Result<(), ()> {
+    let frame = match byte {
+        b'[' => ScanFrame::ArrayValueOrEnd,
+        b'{' => ScanFrame::ObjectKeyOrEnd,
+        _ => return Err(()),
+    };
+    depth.push_container()?;
+    stack.push(frame);
+    Ok(())
+}
+
+fn complete_scan_value(stack: &mut [ScanFrame], depth: &mut DepthCounter) {
+    match stack.last_mut() {
+        Some(frame @ ScanFrame::ArrayValueOrEnd) => *frame = ScanFrame::ArrayAfterValue,
+        Some(frame @ ScanFrame::ObjectValue) => {
+            depth.pop_key();
+            *frame = ScanFrame::ObjectAfterValue;
+        }
+        _ => {}
+    }
+}
+
+fn set_scan_state(stack: &mut [ScanFrame], state: ScanFrame) {
+    if let Some(frame) = stack.last_mut() {
+        *frame = state;
+    }
+}
+
+fn close_scan_frame(
+    index: usize,
+    stack: &mut Vec<ScanFrame>,
+    depth: &mut DepthCounter,
+) -> ScanStep {
+    stack.pop();
+    depth.pop_container();
+    if stack.is_empty() {
+        return ScanStep::End(index + 1);
+    }
+    complete_scan_value(stack, depth);
+    ScanStep::Continue(index + 1)
+}
+
+fn token_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut index = start;
+    while let Some(&byte) = bytes.get(index) {
+        if is_json_ws(byte) || matches!(byte, b'{' | b'}' | b'[' | b']' | b'"' | b',' | b':') {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn scan_value(
+    bytes: &[u8],
+    index: usize,
+    eof: bool,
+    stack: &mut Vec<ScanFrame>,
+    depth: &mut DepthCounter,
+) -> Result<ScanStep, ()> {
+    let byte = bytes[index];
+    if matches!(byte, b'{' | b'[') {
+        push_scan_frame(byte, stack, depth)?;
+        return Ok(ScanStep::Continue(index + 1));
+    }
+    if byte == b'"' {
+        let Some(end) = consumed_string(bytes, index) else {
+            return if eof {
+                Err(())
+            } else {
+                Ok(ScanStep::Incomplete)
+            };
+        };
+        complete_scan_value(stack, depth);
+        return Ok(ScanStep::Continue(end));
+    }
+    let Some(end) = token_end(bytes, index) else {
+        return if eof {
+            Err(())
+        } else {
+            Ok(ScanStep::Incomplete)
+        };
+    };
+    if end == index {
+        return Err(());
+    }
+    complete_scan_value(stack, depth);
+    Ok(ScanStep::Continue(end))
+}
+
+fn scan_array_state(
+    frame: ScanFrame,
+    bytes: &[u8],
+    index: usize,
+    eof: bool,
+    stack: &mut Vec<ScanFrame>,
+    depth: &mut DepthCounter,
+) -> Result<ScanStep, ()> {
+    match frame {
+        ScanFrame::ArrayValueOrEnd if bytes[index] == b']' => {
+            Ok(close_scan_frame(index, stack, depth))
+        }
+        ScanFrame::ArrayValueOrEnd => scan_value(bytes, index, eof, stack, depth),
+        ScanFrame::ArrayAfterValue if bytes[index] == b',' => {
+            set_scan_state(stack, ScanFrame::ArrayValueOrEnd);
+            Ok(ScanStep::Continue(index + 1))
+        }
+        ScanFrame::ArrayAfterValue if bytes[index] == b']' => {
+            Ok(close_scan_frame(index, stack, depth))
+        }
+        _ => Err(()),
+    }
+}
+
+fn scan_object_key(
+    bytes: &[u8],
+    index: usize,
+    eof: bool,
+    stack: &mut [ScanFrame],
+) -> Result<ScanStep, ()> {
+    if bytes[index] != b'"' {
+        return Err(());
+    }
+    let Some(end) = consumed_string(bytes, index) else {
+        return if eof {
+            Err(())
+        } else {
+            Ok(ScanStep::Incomplete)
+        };
+    };
+    set_scan_state(stack, ScanFrame::ObjectColon);
+    Ok(ScanStep::Continue(end))
+}
+
+fn scan_object_state(
+    frame: ScanFrame,
+    bytes: &[u8],
+    index: usize,
+    eof: bool,
+    stack: &mut Vec<ScanFrame>,
+    depth: &mut DepthCounter,
+) -> Result<ScanStep, ()> {
+    match frame {
+        ScanFrame::ObjectKeyOrEnd if bytes[index] == b'}' => {
+            Ok(close_scan_frame(index, stack, depth))
+        }
+        ScanFrame::ObjectKeyOrEnd => scan_object_key(bytes, index, eof, stack),
+        ScanFrame::ObjectColon if bytes[index] == b':' => {
+            depth.push_key();
+            set_scan_state(stack, ScanFrame::ObjectValue);
+            Ok(ScanStep::Continue(index + 1))
+        }
+        ScanFrame::ObjectValue => scan_value(bytes, index, eof, stack, depth),
+        ScanFrame::ObjectAfterValue if bytes[index] == b',' => {
+            set_scan_state(stack, ScanFrame::ObjectKeyOrEnd);
+            Ok(ScanStep::Continue(index + 1))
+        }
+        ScanFrame::ObjectAfterValue if bytes[index] == b'}' => {
+            Ok(close_scan_frame(index, stack, depth))
+        }
+        _ => Err(()),
+    }
 }
 
 fn scan_container(bytes: &[u8], eof: bool) -> Result<Option<usize>, ()> {
-    let mut depth = 0_i32;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (index, &byte) in bytes.iter().enumerate() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-            continue;
+    let root = *bytes.first().ok_or(())?;
+    let mut stack = Vec::new();
+    let mut depth = DepthCounter::new();
+    push_scan_frame(root, &mut stack, &mut depth)?;
+    let mut index = 1;
+    while index < bytes.len() {
+        index = skip_scan_ws(bytes, index);
+        if index >= bytes.len() {
+            break;
         }
-        match byte {
-            b'"' => in_string = true,
-            b'{' | b'[' => depth += 1,
-            b'}' | b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(Some(index + 1));
-                }
-            }
-            _ => {}
+        let Some(&frame) = stack.last() else {
+            return Err(());
+        };
+        let step = if matches!(
+            frame,
+            ScanFrame::ArrayValueOrEnd | ScanFrame::ArrayAfterValue
+        ) {
+            scan_array_state(frame, bytes, index, eof, &mut stack, &mut depth)?
+        } else {
+            scan_object_state(frame, bytes, index, eof, &mut stack, &mut depth)?
+        };
+        match step {
+            ScanStep::Continue(next) => index = next,
+            ScanStep::End(end) => return Ok(Some(end)),
+            ScanStep::Incomplete => return Ok(None),
         }
     }
     if eof { Err(()) } else { Ok(None) }
@@ -538,6 +801,73 @@ mod tests {
         render_result(&selected, &mut out).expect("render");
         let expected = b"{\n  \"b\": [\n    1.00,\n    true,\n    null,\n    \"x\\ny\"\n  ],\n  \"c\": {}\n}\n";
         assert_eq!(out, expected);
+    }
+
+    fn nested_arrays(depth: usize) -> Vec<u8> {
+        let mut out = vec![b'['; depth];
+        out.push(b'1');
+        out.extend(std::iter::repeat_n(b']', depth));
+        out
+    }
+
+    fn object_wrapping_arrays(depth: usize) -> Vec<u8> {
+        let mut out = b"{\"a\":".to_vec();
+        out.extend_from_slice(&nested_arrays(depth));
+        out.push(b'}');
+        out
+    }
+
+    fn nested_objects(depth: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for _ in 0..depth {
+            out.extend_from_slice(b"{\"a\":");
+        }
+        out.push(b'1');
+        out.extend(std::iter::repeat_n(b'}', depth));
+        out
+    }
+
+    fn arrays_around_empty_object(depth: usize) -> Vec<u8> {
+        let mut out = vec![b'['; depth];
+        out.extend_from_slice(b"{}");
+        out.extend(std::iter::repeat_n(b']', depth));
+        out
+    }
+
+    fn scans_whole_value(bytes: &[u8]) -> bool {
+        matches!(find_value_end(bytes, true), Ok(Some(end)) if end == bytes.len())
+    }
+
+    fn arrays_with_member(member: &[u8]) -> Vec<u8> {
+        let mut out = vec![b'['; 255];
+        out.extend_from_slice(member);
+        out.extend(std::iter::repeat_n(b']', 255));
+        out
+    }
+
+    fn assert_depth_case(bytes: &[u8], accepted: bool) {
+        assert_eq!(parse_json(bytes).is_ok(), accepted);
+        assert_eq!(scans_whole_value(bytes), accepted);
+        assert_eq!(find_value_end(bytes, false).is_err(), !accepted);
+    }
+
+    #[test]
+    fn parser_depth_matches_host_stack_slot_matrix() {
+        assert_depth_case(&nested_arrays(256), true);
+        assert_depth_case(&nested_arrays(257), false);
+        assert_depth_case(&object_wrapping_arrays(254), true);
+        assert_depth_case(&object_wrapping_arrays(255), false);
+        assert_depth_case(&nested_objects(128), true);
+        assert_depth_case(&nested_objects(129), false);
+        assert_depth_case(&arrays_around_empty_object(255), true);
+        assert_depth_case(&arrays_around_empty_object(256), false);
+        assert_depth_case(&arrays_with_member(b"{\"a\":1}"), true);
+        assert_depth_case(&arrays_with_member(b"{\"a\":{}}"), false);
+    }
+
+    #[test]
+    fn scanner_uses_same_depth_cap_before_buffering() {
+        assert!(find_value_end(&vec![b'['; 100_000], false).is_err());
     }
 
     #[test]

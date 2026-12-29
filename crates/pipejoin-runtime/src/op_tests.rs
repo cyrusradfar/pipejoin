@@ -1118,6 +1118,67 @@ mod tests {
         }
     }
 
+    fn jq_nested_arrays(depth: usize) -> Vec<u8> {
+        let mut out = vec![b'['; depth];
+        out.push(b'1');
+        out.extend(std::iter::repeat_n(b']', depth));
+        out
+    }
+
+    fn jq_object_wrapping_arrays(depth: usize) -> Vec<u8> {
+        let mut out = b"{\"a\":".to_vec();
+        out.extend_from_slice(&jq_nested_arrays(depth));
+        out.push(b'}');
+        out
+    }
+
+    fn jq_nested_objects(depth: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for _ in 0..depth {
+            out.extend_from_slice(b"{\"a\":");
+        }
+        out.push(b'1');
+        out.extend(std::iter::repeat_n(b'}', depth));
+        out
+    }
+
+    fn jq_arrays_around_empty_object(depth: usize) -> Vec<u8> {
+        let mut out = vec![b'['; depth];
+        out.extend_from_slice(b"{}");
+        out.extend(std::iter::repeat_n(b']', depth));
+        out
+    }
+
+    #[test]
+    fn jq_depth_limits_match_host_jq_stack_slots() {
+        let mut cases: Vec<Vec<u8>> = Vec::new();
+        for depth in [255usize, 256, 257] {
+            cases.push(jq_nested_arrays(depth));
+        }
+        for depth in [253usize, 254, 255] {
+            cases.push(jq_object_wrapping_arrays(depth));
+        }
+        for depth in [127usize, 128, 129] {
+            cases.push(jq_nested_objects(depth));
+        }
+        for depth in [254usize, 255, 256] {
+            cases.push(jq_arrays_around_empty_object(depth));
+        }
+        let mut mixed = b"{\"a\":".to_vec();
+        mixed.extend_from_slice(&jq_object_wrapping_arrays(252));
+        cases.push(mixed);
+        let mut prefix = b"{\"a\":1}\n".to_vec();
+        prefix.extend_from_slice(&jq_nested_arrays(257));
+        cases.push(prefix);
+        let mut deep = vec![b'['; 20_000];
+        deep.push(b'1');
+        deep.extend(std::iter::repeat_n(b']', 20_000));
+        cases.push(deep);
+        for input in cases {
+            assert_parity("jq -r '.a'", &input);
+        }
+    }
+
     #[test]
     fn jq_parse_errors_match_host_stdout_and_status() {
         let cases: &[(&str, &[u8])] = &[
