@@ -1227,6 +1227,65 @@ mod tests {
     }
 
     #[test]
+    fn jq_special_literals_match_host_jq() {
+        let accepted = [
+            "nan",
+            "NaN",
+            "NAN",
+            "-NaN",
+            "+NaN",
+            "nan1",
+            "NAN123",
+            "+nan1",
+            "-NaN9",
+            "nan01",
+            "inf",
+            "-inf",
+            "+inf",
+            "Infinity",
+            "INFINITY",
+            "+Infinity",
+            "-Infinity",
+            "+infinity",
+            "infinity",
+        ];
+        for literal in accepted {
+            let nested = format!("{{\"a\":{literal}}}\n");
+            assert_parity("jq -r '.a'", nested.as_bytes());
+            let root = format!("{literal}\n");
+            assert_parity("jq -r '.a'", root.as_bytes());
+        }
+        for input in [
+            b"{\"a\":{\"b\":NaN}}\n".as_slice(),
+            b"{\"a\":{\"b\":Infinity}}\n".as_slice(),
+            b"{\"a\":{\"b\":-Infinity}}\n".as_slice(),
+            b"{\"a\":[NaN,Infinity,-Infinity]}\n".as_slice(),
+            b"{\"a\":NaN}\n".as_slice(),
+        ] {
+            assert_parity("jq -r '.a'", input);
+        }
+        assert_parity("jq -r '.a.b'", b"{\"a\":NaN}\n");
+        for rejected in [
+            "nanx",
+            "nan-1",
+            "nan.5",
+            "inf1",
+            "infinity1",
+            "+inf1",
+            "-inf9",
+        ] {
+            let nested = format!("{{\"a\":{rejected}}}\n");
+            assert_parity("jq -r '.a'", nested.as_bytes());
+        }
+        for input in [
+            b"{\"a\":NaN,}\n".as_slice(),
+            b"{\"a\":Infinity \"b\":1}\n".as_slice(),
+        ] {
+            assert_parity("jq -r '.a'", input);
+        }
+    }
+
+    #[test]
     fn jq_parse_errors_match_host_stdout_and_status() {
         let cases: &[(&str, &[u8])] = &[
             ("jq -r '.a'", b"{\"a\":}\n"),

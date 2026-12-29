@@ -19,6 +19,14 @@ for shell_tool in /bin/sh zsh bash fish; do
     echo "  $shell_tool: $(command -v "$shell_tool")${version:+ ($version)}"
   fi
 done
+jq_version=$(LC_ALL=C jq --version 2>&1 || true)
+case "$jq_version" in
+  jq-1.7.1*) ;;
+  *)
+    echo "parity-full requires host jq 1.7.1 (found: ${jq_version:-missing})" >&2
+    exit 1
+    ;;
+esac
 
 cases=${PJ_PARITY_CASES:-256}
 echo "== differential parity (seeded, cases=$cases) =="

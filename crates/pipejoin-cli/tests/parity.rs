@@ -903,6 +903,72 @@ fn random_kind_whitespace(rng: &mut Rng, index: usize) -> InputFixture {
     InputFixture::single(&format!("random-{index}-whitespace"), out.as_bytes())
 }
 
+const JQ_EDGE_FILTERS: &[&str] = &["jq -r '.a'", "jq -r '.a.b'"];
+
+fn random_kind_jq_edge(rng: &mut Rng, index: usize) -> InputFixture {
+    let variant = rng.below(5);
+    let bytes = match variant {
+        0 => {
+            let mut out = b"\xef\xbb\xbf{\"a\":1}\n".to_vec();
+            if rng.below(2) == 0 {
+                out.extend_from_slice(b"{\"a\":2}\n");
+            }
+            out
+        }
+        1 => {
+            let vectors: &[&[u8]] = &[
+                b"\xff",
+                b"\xe2\x82",
+                b"\xc0\xaf",
+                b"\xe0\x80\x80",
+                b"\xed\xa0\x80",
+                b"\xf0\x9f\x41\x42",
+            ];
+            let raw = rng.choose(vectors);
+            let mut out = b"{\"a\":\"".to_vec();
+            out.extend_from_slice(raw);
+            out.extend_from_slice(b"\"}\n");
+            out
+        }
+        2 => {
+            let literals = [
+                "nan",
+                "NaN",
+                "-NaN",
+                "+nan1",
+                "nan01",
+                "inf",
+                "-inf",
+                "+Infinity",
+                "infinity",
+            ];
+            format!("{{\"a\":{}}}\n", rng.choose(&literals)).into_bytes()
+        }
+        3 => {
+            let depth = rng.range(253, 256);
+            let mut out = b"{\"a\":".to_vec();
+            out.extend(std::iter::repeat_n(b'[', depth));
+            out.push(b'1');
+            out.extend(std::iter::repeat_n(b']', depth));
+            out.push(b'}');
+            out.push(b'\n');
+            out
+        }
+        _ => {
+            let depth = rng.range(127, 130);
+            let mut out = Vec::new();
+            for _ in 0..depth {
+                out.extend_from_slice(b"{\"a\":");
+            }
+            out.push(b'1');
+            out.extend(std::iter::repeat_n(b'}', depth));
+            out.push(b'\n');
+            out
+        }
+    };
+    InputFixture::single(&format!("random-{index}-jq-edge-{variant}"), &bytes)
+}
+
 fn random_kind_json(rng: &mut Rng, index: usize) -> InputFixture {
     let mode = rng.below(4);
     let bytes: &[u8] = match mode {
@@ -991,6 +1057,16 @@ fn random_cases(seed: u64, count: usize) -> Vec<Case> {
     let all_stages = all_family_stages();
     let mut cases = Vec::with_capacity(count);
     for index in 0..count {
+        if index % 4 == 3 {
+            let input = random_kind_jq_edge(&mut rng, index);
+            let pipeline = *rng.choose(JQ_EDGE_FILTERS);
+            cases.push(core_case(
+                &format!("random-{index}-jq-edge"),
+                &input,
+                pipeline,
+            ));
+            continue;
+        }
         let input = random_text_input(&mut rng, index, index % 12);
         if rng.below(8) == 0 {
             let (file, pipe) = WHOLE_RANDOM[rng.below(WHOLE_RANDOM.len())];

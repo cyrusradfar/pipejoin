@@ -119,6 +119,15 @@ fn parse_lexeme(raw: &[u8]) -> Option<(bool, Vec<u8>, i64)> {
     Some((negative, coefficient(&raw_digits), exponent))
 }
 
+/// Serialize an infinite jq number with jq 1.7.1's lowercase exponent format.
+pub(crate) fn format_infinity(negative: bool) -> &'static str {
+    if negative {
+        "-1.7976931348623157e+308"
+    } else {
+        "1.7976931348623157e+308"
+    }
+}
+
 /// Format a validated JSON number literal exactly as jq 1.7.1 prints it.
 pub(crate) fn format_number(raw: &[u8]) -> Option<String> {
     let (negative, digits, exponent) = parse_lexeme(raw)?;
@@ -181,6 +190,12 @@ mod tests {
             ),
             ("100000000000000000000.0", "100000000000000000000.0"),
         ]);
+    }
+
+    #[test]
+    fn infinity_serialization_matches_jq() {
+        assert_eq!(super::format_infinity(false), "1.7976931348623157e+308");
+        assert_eq!(super::format_infinity(true), "-1.7976931348623157e+308");
     }
 
     #[test]

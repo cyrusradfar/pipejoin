@@ -1,6 +1,14 @@
 //! JSON values parsed with `simd-json` validation, preserving key order and number lexemes.
 
-use crate::jq_number::format_number;
+use crate::jq_number::{format_infinity, format_number};
+
+/// jq numeric special literals preserved as numbers for path semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpecialNumber {
+    Nan,
+    Infinity,
+    NegativeInfinity,
+}
 
 /// JSON value with raw number lexemes and insertion-ordered unique keys.
 #[derive(Debug, Clone, PartialEq)]
@@ -8,6 +16,7 @@ pub(crate) enum JValue {
     Null,
     Bool(bool),
     Number(Vec<u8>),
+    SpecialNumber(SpecialNumber),
     String(String),
     Array(Vec<Self>),
     Object(Vec<(String, Self)>),
@@ -55,16 +64,25 @@ impl DepthCounter {
     }
 }
 
+const EXT_LARGE_NUMBER: u8 = 1 << 0;
+const EXT_LONE_SURROGATE: u8 = 1 << 1;
+const EXT_INVALID_UTF8: u8 = 1 << 2;
+const EXT_SPECIAL_NUMBER: u8 = 1 << 3;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct JqExtensions {
-    large_number: bool,
-    lone_surrogate: bool,
-    invalid_utf8: bool,
-}
+struct JqExtensions(u8);
 
 impl JqExtensions {
+    fn set(&mut self, flag: u8) {
+        self.0 |= flag;
+    }
+
+    fn has(self, flag: u8) -> bool {
+        self.0 & flag != 0
+    }
+
     fn any(self) -> bool {
-        self.large_number || self.lone_surrogate || self.invalid_utf8
+        self.0 != 0
     }
 }
 
@@ -73,6 +91,7 @@ struct Parser<'a> {
     pos: usize,
     extensions: JqExtensions,
     large_number_spans: Vec<(usize, usize)>,
+    special_number_spans: Vec<(usize, usize)>,
     depth: DepthCounter,
 }
 
@@ -283,18 +302,21 @@ fn sanitize_number_spans(bytes: &mut [u8], spans: &[(usize, usize)]) {
 
 fn sanitize_for_simd(slice: &[u8], parser: &Parser<'_>) -> Vec<u8> {
     let mut bytes = slice.to_vec();
-    if parser.extensions.invalid_utf8 {
+    if parser.extensions.has(EXT_INVALID_UTF8) {
         for byte in &mut bytes {
             if *byte >= 0x80 {
                 *byte = b'?';
             }
         }
     }
-    if parser.extensions.lone_surrogate {
+    if parser.extensions.has(EXT_LONE_SURROGATE) {
         sanitize_lone_surrogates(&mut bytes);
     }
-    if parser.extensions.large_number {
+    if parser.extensions.has(EXT_LARGE_NUMBER) {
         sanitize_number_spans(&mut bytes, &parser.large_number_spans);
+    }
+    if parser.extensions.has(EXT_SPECIAL_NUMBER) {
+        sanitize_number_spans(&mut bytes, &parser.special_number_spans);
     }
     bytes
 }
@@ -306,6 +328,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             extensions: JqExtensions::default(),
             large_number_spans: Vec::new(),
+            special_number_spans: Vec::new(),
             depth: DepthCounter::new(),
         }
     }
@@ -357,7 +380,7 @@ impl<'a> Parser<'a> {
                 append_char(out, code)
             }
             0xDC00..=0xDFFF => {
-                self.extensions.lone_surrogate = true;
+                self.extensions.set(EXT_LONE_SURROGATE);
                 append_char(out, 0xFFFD)
             }
             _ => append_char(out, u32::from(first)),
@@ -393,7 +416,7 @@ impl<'a> Parser<'a> {
         }
         let (text, invalid) = decode_jq_utf8(&out);
         if invalid {
-            self.extensions.invalid_utf8 = true;
+            self.extensions.set(EXT_INVALID_UTF8);
         }
         Ok(text)
     }
@@ -439,7 +462,7 @@ impl<'a> Parser<'a> {
         }
         let raw = &self.bytes[start..self.pos];
         if number_outside_simd_range(raw) {
-            self.extensions.large_number = true;
+            self.extensions.set(EXT_LARGE_NUMBER);
             self.large_number_spans.push((start, self.pos));
         }
         Ok(JValue::Number(raw.to_vec()))
@@ -527,7 +550,48 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn special_literal_at(&self) -> Option<(SpecialNumber, usize)> {
+        let bytes = &self.bytes[self.pos..];
+        let (negative_sign, rest_start) = match bytes.first() {
+            Some(b'+') => (false, 1),
+            Some(b'-') => (true, 1),
+            _ => (false, 0),
+        };
+        let rest = bytes.get(rest_start..)?;
+        if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"nan") {
+            let mut len = rest_start + 3;
+            while bytes.get(len).is_some_and(u8::is_ascii_digit) {
+                len += 1;
+            }
+            return Some((SpecialNumber::Nan, len));
+        }
+        let inf_len = if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"infinity") {
+            8
+        } else if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"inf") {
+            3
+        } else {
+            return None;
+        };
+        let value = if negative_sign {
+            SpecialNumber::NegativeInfinity
+        } else {
+            SpecialNumber::Infinity
+        };
+        Some((value, rest_start + inf_len))
+    }
+
+    fn parse_special(&mut self, value: SpecialNumber, len: usize) -> JValue {
+        let start = self.pos;
+        self.pos += len;
+        self.extensions.set(EXT_SPECIAL_NUMBER);
+        self.special_number_spans.push((start, self.pos));
+        JValue::SpecialNumber(value)
+    }
+
     fn parse_value(&mut self) -> Result<JValue, ()> {
+        if let Some((value, len)) = self.special_literal_at() {
+            return Ok(self.parse_special(value, len));
+        }
         match self.peek() {
             Some(b'{') => self.parse_object(),
             Some(b'[') => self.parse_array(),
@@ -939,12 +1003,20 @@ fn write_object(members: &[(String, JValue)], indent: usize, out: &mut Vec<u8>) 
 
 fn write_pretty(value: &JValue, indent: usize, out: &mut Vec<u8>) -> Result<(), ()> {
     match value {
-        JValue::Null => out.extend_from_slice(b"null"),
+        JValue::Null | JValue::SpecialNumber(SpecialNumber::Nan) => {
+            out.extend_from_slice(b"null");
+        }
         JValue::Bool(true) => out.extend_from_slice(b"true"),
         JValue::Bool(false) => out.extend_from_slice(b"false"),
         JValue::Number(raw) => {
             let text = format_number(raw).ok_or(())?;
             out.extend_from_slice(text.as_bytes());
+        }
+        JValue::SpecialNumber(SpecialNumber::Infinity) => {
+            out.extend_from_slice(format_infinity(false).as_bytes());
+        }
+        JValue::SpecialNumber(SpecialNumber::NegativeInfinity) => {
+            out.extend_from_slice(format_infinity(true).as_bytes());
         }
         JValue::String(text) => write_json_string(text, out),
         JValue::Array(items) => write_array(items, indent, out)?,
@@ -1032,12 +1104,96 @@ mod tests {
         );
     }
 
+    const ACCEPTED_SPECIALS: &[(&str, SpecialNumber)] = &[
+        ("nan", SpecialNumber::Nan),
+        ("NaN", SpecialNumber::Nan),
+        ("NAN", SpecialNumber::Nan),
+        ("-NaN", SpecialNumber::Nan),
+        ("+NaN", SpecialNumber::Nan),
+        ("nan1", SpecialNumber::Nan),
+        ("NAN123", SpecialNumber::Nan),
+        ("+nan1", SpecialNumber::Nan),
+        ("-NaN9", SpecialNumber::Nan),
+        ("nan01", SpecialNumber::Nan),
+        ("inf", SpecialNumber::Infinity),
+        ("-inf", SpecialNumber::NegativeInfinity),
+        ("+inf", SpecialNumber::Infinity),
+        ("Infinity", SpecialNumber::Infinity),
+        ("INFINITY", SpecialNumber::Infinity),
+        ("+Infinity", SpecialNumber::Infinity),
+        ("-Infinity", SpecialNumber::NegativeInfinity),
+        ("+infinity", SpecialNumber::Infinity),
+        ("infinity", SpecialNumber::Infinity),
+    ];
+
+    #[test]
+    fn special_numbers_accept_spellings_direct_and_nested() {
+        for (literal, expected) in ACCEPTED_SPECIALS {
+            assert_eq!(
+                parse_json(literal.as_bytes()),
+                Ok(JValue::SpecialNumber(*expected)),
+                "{literal}"
+            );
+            let nested = format!("{{\"a\":{literal}}}");
+            assert_eq!(
+                select_path(parse(&nested), &["a".to_owned()]),
+                Ok(JValue::SpecialNumber(*expected)),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn special_numbers_reject_trailing_garbage_and_root_paths() {
+        for rejected in [
+            "nanx",
+            "nan-1",
+            "nan.5",
+            "inf1",
+            "infinity1",
+            "+inf1",
+            "-inf9",
+        ] {
+            assert!(parse_json(rejected.as_bytes()).is_err(), "{rejected}");
+            let nested = format!("{{\"a\":{rejected}}}");
+            assert!(parse_json(nested.as_bytes()).is_err(), "{rejected}");
+        }
+        for special in [
+            SpecialNumber::Nan,
+            SpecialNumber::Infinity,
+            SpecialNumber::NegativeInfinity,
+        ] {
+            assert!(select_path(JValue::SpecialNumber(special), &["a".to_owned()]).is_err());
+        }
+    }
+
+    #[test]
+    fn special_numbers_serialize_like_jq() {
+        let cases: &[(&str, &[u8])] = &[
+            ("NaN", b"null\n"),
+            ("Infinity", b"1.7976931348623157e+308\n"),
+            ("-Infinity", b"-1.7976931348623157e+308\n"),
+        ];
+        for (literal, expected) in cases {
+            let mut out = Vec::new();
+            render_result(&parse(literal), &mut out).expect("render");
+            assert_eq!(out, *expected, "{literal}");
+        }
+        let nested = parse("{\"a\":{\"b\":NaN}}");
+        let selected = select_path(nested, &["a".to_owned()]).expect("select");
+        let mut out = Vec::new();
+        render_result(&selected, &mut out).expect("render nested");
+        assert_eq!(out, b"{\n  \"b\": null\n}\n");
+    }
+
     #[test]
     fn malformed_documents_with_extensions_still_reject() {
         for bad in [
             b"{\"a\":\"\xff\",}".as_slice(),
             b"{\"a\":\"\\udc00\",}".as_slice(),
             b"{\"a\":1e309,}".as_slice(),
+            b"{\"a\":NaN,}".as_slice(),
+            b"{\"a\":Infinity \"b\":1}".as_slice(),
             b"{\"a\":\"\xff\" \"b\":1}".as_slice(),
         ] {
             assert!(parse_json(bad).is_err(), "raw {bad:?}");
