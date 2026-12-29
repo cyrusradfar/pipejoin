@@ -1,6 +1,6 @@
 # Pipejoin Missions
 
-Pipejoin is a source-available project. v0.1.0 proves the core idea on a deliberately
+Pipejoin is a source-available project. v0.1.2 proves the core idea on a deliberately
 narrow surface: 12 commands in specific forms under `LC_ALL=C`. Everything else
 falls back to the host shell. This board is the path from that MVP to broad,
 trustworthy coverage of data-heavy and search-heavy Unix pipelines.
@@ -11,14 +11,15 @@ a mission lands, so coverage grows without making existing pipelines less safe.
 
 - Architecture and constraints: [`AGENTS.md`](../AGENTS.md) and
   [`docs/adr/0001-init-vision.md`](adr/0001-init-vision.md)
+- How to contribute: [`CONTRIBUTING.md`](../CONTRIBUTING.md)
 - Current supported surface: [`README.md`](../README.md#supported-pipelines-v01)
 - Benchmark evidence: [`docs/reports/benchmark-suite.md`](reports/benchmark-suite.md)
 - Design decisions: durable decisions become ADRs under [`docs/adr/`](adr/); local design notes under `docs/design/` are ephemeral and gitignored
-- Last reviewed: 2026-12-27
+- Last reviewed: 2026-12-29
 
 ## Where we are
 
-| Area | Supported in v0.1.0 | Main gap |
+| Area | Supported in v0.1.2 | Main gap |
 | --- | --- | --- |
 | Search | literal `grep`, `-a`, `-F`, `-v` | more flags, regex, file operands |
 | Text transforms | `cut -d/-f`, literal `tr`, `sed -n 'Np'` ranges | `cut -c/-s`, `tr` classes and complement, `sed` substitution |
@@ -29,7 +30,7 @@ a mission lands, so coverage grows without making existing pipelines less safe.
 
 The target is broader coverage in five areas:
 
-1. **Core flag parity** for commands v0.1.0 already supports.
+1. **Core flag parity** for commands v0.1.2 already supports.
 2. **Expressive filters and arithmetic** through reviewed regex and Tier 2 designs.
 3. **Scale** through parallel reductions, external merge sort, and limit pushdown.
 4. **New data shapes** such as file operands, `rg`, and multi-input commands.
@@ -55,6 +56,17 @@ The target is broader coverage in five areas:
 
 Story points (SP) match the repo convention: 1 SP is a small isolated flag or
 test, 3 SP is one focused PR. Story points are not time estimates.
+
+### M-01 walkthrough
+
+M-01 (`grep -x`) is a 1 SP starter that shows the full contribution loop:
+
+1. Claim M-01 in an issue titled `Mission M-01: grep -x`, or comment on the existing M-01 issue. Branch as `mission/m-01-grep-x`.
+2. Read [`AGENTS.md`](../AGENTS.md), the grep adapter in `crates/pipejoin-ops/src/grep.rs`, the operator traits, and the existing grep parity tests.
+3. Write failing tests first: parity with host `grep -x` for empty lines, missing trailing newline, CRLF, binary with and without `-a`, and `-x -v`; add `--explain` assertions for the new form.
+4. Implement `-x` in the grep adapter and filter operator through `can_introduce_nul` and fallback checks. Keep unsupported flags on host fallback.
+5. Run `just check`, `just parity`, `just parity-full`, and `just verify`.
+6. Update the supported table in `README.md`, `CHANGELOG.md` under `Unreleased`, and this board entry. Open a PR titled `M-01: grep -x` with `Closes #<issue>`, parity evidence, fallback cases, and `--explain` output.
 
 ### Definition of done for every mission
 
