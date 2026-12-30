@@ -9,10 +9,13 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+// `ptsname` returns a static buffer; serialize PTY allocation across test threads.
+static PTY_LOCK: Mutex<()> = Mutex::new(());
 
 const LOCALE_KEYS: [&str; 5] = ["LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LANG"];
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -629,6 +632,9 @@ fn parse_pj_calls(data: &[u8]) -> Vec<Vec<String>> {
 }
 
 fn open_pty() -> (i32, File) {
+    let _guard = PTY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
     assert!(master >= 0, "posix_openpt failed");
     if unsafe { libc::grantpt(master) } != 0 || unsafe { libc::unlockpt(master) } != 0 {
